@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="https://taxcraft.app"><strong>Open TaxCraft in your browser</strong></a>
+  &nbsp;|&nbsp; <a href="https://github.com/islandmed/TaxCraft/releases/latest"><strong>Download for Windows or Mac</strong></a>
   &nbsp;|&nbsp; <a href="https://github.com/islandmed/taxcraft-support">Get help</a>
   &nbsp;|&nbsp; <a href="PRIVACY.md">Privacy</a>
 </p>
@@ -44,8 +45,8 @@ pension splitting, and disability credits. The app warns you if one of these may
 
 ## Run it yourself
 
-You need [Rust](https://rustup.rs) 1.85 or newer. To read slips in the desktop app, also install `poppler` and
-`tesseract`.
+You need [Rust](https://rustup.rs) 1.85 or newer. To read photos and scans of slips in the desktop app, also
+install `poppler` and `tesseract`.
 
 ```bash
 git clone https://github.com/islandmed/TaxCraft.git
