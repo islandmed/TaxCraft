@@ -39,11 +39,33 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
-# Signed without an Apple developer certificate, so macOS asks people to approve it the first time.
-codesign --force --sign - "$app"
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$app"
+else
+  # Without a developer certificate, macOS asks people to approve the app the first time.
+  codesign --force --sign - "$app"
+fi
 codesign --verify --strict "$app"
+
+# Sends a file to Apple to be checked, so it opens without a warning
+notarize() {
+  xcrun notarytool submit "$1" --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+    --wait --timeout 30m --output-format json | tee "$out/notary.json"
+  grep -q '"status" *: *"Accepted"' "$out/notary.json"
+}
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+  ditto -c -k --keepParent "$app" "$out/app.zip"
+  notarize "$out/app.zip"
+  xcrun stapler staple "$app"
+fi
 
 ln -s /Applications "$stage/Applications"
 dmg="$out/TaxCraft-$version-Mac.dmg"
 for try in 1 2 3; do hdiutil create -volname TaxCraft -srcfolder "$stage" -format UDZO -ov "$dmg" && break; sleep 5; done
 hdiutil verify "$dmg"
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+  codesign --force --timestamp --sign "$SIGN_IDENTITY" "$dmg"
+  notarize "$dmg"
+  xcrun stapler staple "$dmg"
+  spctl --assess --type execute --verbose "$app"
+fi

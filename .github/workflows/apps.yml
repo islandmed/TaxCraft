@@ -65,7 +65,37 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: packaging/mac.sh
+      - name: Load the signing certificate
+        # Only on main, never for pull requests. Without the secrets the app is still built, just not signed.
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          CERT: ${{ secrets.MAC_CERT_P12_B64 }}
+          CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+        run: |
+          if [ -z "$CERT" ]; then echo "::notice::No signing certificate yet, so this build isn't signed."; exit 0; fi
+          umask 077
+          chain="$RUNNER_TEMP/signing.keychain-db"; pass="$(uuidgen)"
+          printf %s "$CERT" | base64 -D > "$RUNNER_TEMP/cert.p12"
+          printf '%s\n' "$KEY_P8" > "$RUNNER_TEMP/notary.p8"
+          security create-keychain -p "$pass" "$chain"
+          security set-keychain-settings -lut 7200 "$chain"
+          security unlock-keychain -p "$pass" "$chain"
+          curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$RUNNER_TEMP/g2.cer"
+          security import "$RUNNER_TEMP/g2.cer" -k "$chain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$chain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$chain" >/dev/null
+          security list-keychains -d user -s "$chain" login.keychain-db
+          rm "$RUNNER_TEMP/cert.p12"
+          id="$(security find-identity -v -p codesigning "$chain" | awk '/Developer ID Application/{print $2; exit}')"
+          [ -n "$id" ]
+          echo "SIGN_IDENTITY=$id" >> "$GITHUB_ENV"
+          echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+      - name: Build
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: packaging/mac.sh
       - uses: actions/upload-artifact@v7
         with:
           name: mac
