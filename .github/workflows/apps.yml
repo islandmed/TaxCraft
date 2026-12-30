@@ -151,7 +151,7 @@ jobs:
           sleep 15
           import -window root linux.png
           kill -0 $app || { cat /tmp/taxcraft-crash.log; echo "TaxCraft closed"; exit 1; }
-          pkill -x taxcraft
+          kill $app; pkill -x AppRun || true
           S
           xvfb-run -a -s "-screen 0 1280x900x24" bash check.sh
       - uses: actions/upload-artifact@v7

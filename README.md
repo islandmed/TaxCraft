@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://taxcraft.app"><strong>Open TaxCraft in your browser</strong></a>
-  &nbsp;|&nbsp; <a href="https://github.com/islandmed/TaxCraft/releases/latest"><strong>Download for Windows or Mac</strong></a>
+  &nbsp;|&nbsp; <a href="https://github.com/islandmed/TaxCraft/releases/latest"><strong>Download for Windows, Mac or Linux</strong></a>
   &nbsp;|&nbsp; <a href="https://github.com/islandmed/taxcraft-support">Get help</a>
   &nbsp;|&nbsp; <a href="PRIVACY.md">Privacy</a>
 </p>
