@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+// Without this, Windows opens a black console window behind the app
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod copilot;
 mod coverage;
@@ -26,10 +28,7 @@ use tc_ingest::ocr::{
     parse_tax_text,
 };
 use tc_pdf::PdfTradeRow;
-#[cfg(target_arch = "wasm32")]
 use tc_pdf::render_return_pdf_with_trades;
-#[cfg(not(target_arch = "wasm32"))]
-use tc_pdf::write_return_pdf_with_trades;
 use tc_rules::business_2026::{
     BusinessEntityType, BusinessReturnInput2026, calculate_business_2026,
 };
@@ -394,6 +393,9 @@ enum BgEvent {
     BrokerageCsvLoaded(String, Vec<u8>),
     #[cfg(not(target_arch = "wasm32"))]
     VaultPicked(PathBuf),
+    /// `None` when the person closed the save window without saving.
+    #[cfg(not(target_arch = "wasm32"))]
+    Saved(Option<Result<PathBuf, String>>),
     #[cfg(target_arch = "wasm32")]
     VaultBytesLoaded(Vec<u8>),
 }
@@ -406,6 +408,8 @@ enum ActivePage {
 }
 
 struct TaxCraftApp {
+    #[cfg(not(target_arch = "wasm32"))]
+    egui_ctx: egui::Context,
     theme: ThemeMode,
     applied_theme: Option<ThemeMode>,
     zoom_applied: bool,
@@ -449,6 +453,8 @@ impl Default for TaxCraftApp {
     fn default() -> Self {
         let (bg_tx, bg_rx) = mpsc::channel();
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            egui_ctx: egui::Context::default(),
             theme: ThemeMode::Dark,
             applied_theme: None,
             zoom_applied: false,
@@ -1152,6 +1158,16 @@ impl TaxCraftApp {
                 BgEvent::VaultPicked(path) => {
                     self.unlock_encrypted_vault(&path);
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                BgEvent::Saved(done) => {
+                    self.toast = match done {
+                        Some(Ok(path)) => {
+                            Some((format!("Saved to {}", path.display()), ToastKind::Success))
+                        }
+                        Some(Err(e)) => Some((format!("Couldn't save: {e}"), ToastKind::Error)),
+                        None => Some(("Nothing was saved.".into(), ToastKind::Neutral)),
+                    };
+                }
                 #[cfg(target_arch = "wasm32")]
                 BgEvent::VaultBytesLoaded(bytes) => {
                     self.unlock_encrypted_vault_bytes(&bytes);
@@ -1681,31 +1697,36 @@ impl TaxCraftApp {
         } else {
             taxpayer
         };
+        let bytes = render_return_pdf_with_trades(display_name, result, &trades);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let path = PathBuf::from(filename);
-            match write_return_pdf_with_trades(&path, display_name, result, &trades) {
-                Ok(()) => {
-                    let abs = std::env::current_dir()
-                        .map(|d| d.join(&path))
-                        .unwrap_or(path);
-                    self.toast = Some((
-                        format!("Saved PDF -> {}", abs.display()),
-                        ToastKind::Success,
-                    ));
-                }
-                Err(e) => self.toast = Some((format!("PDF export error: {e}"), ToastKind::Error)),
-            }
+            self.save_as(filename, bytes);
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let bytes = render_return_pdf_with_trades(display_name, result, &trades);
             count_event("tc-pdf");
             match trigger_browser_download(filename, "application/pdf", &bytes) {
                 Ok(()) => self.toast = Some((format!("Downloaded {filename}"), ToastKind::Success)),
                 Err(e) => self.toast = Some((format!("Download failed: {e}"), ToastKind::Error)),
             }
         }
+    }
+
+    /// Asks where to save, then writes the file. Runs beside the app so the window stays responsive.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_as(&mut self, filename: &'static str, bytes: Vec<u8>) {
+        let tx = self.bg_tx.clone();
+        let ctx = self.egui_ctx.clone();
+        self.toast = Some(("Choose where to save it.".into(), ToastKind::Neutral));
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .set_title("Save from TaxCraft")
+                .set_file_name(filename)
+                .save_file();
+            let done = picked.map(|path| write_private_file(&path, &bytes).map(|()| path));
+            let _ = tx.send(BgEvent::Saved(done));
+            ctx.request_repaint();
+        });
     }
 
     fn save_local_return(&mut self) {
@@ -1733,18 +1754,7 @@ impl TaxCraftApp {
         match json_res {
             Ok(data) => {
                 #[cfg(not(target_arch = "wasm32"))]
-                match write_private_file(filename, data.as_bytes()) {
-                    Ok(()) => {
-                        let abs = std::env::current_dir()
-                            .map(|d| d.join(filename))
-                            .unwrap_or_else(|_| PathBuf::from(filename));
-                        self.toast = Some((
-                            format!("Saved owner-only (0600) return -> {}", abs.display()),
-                            ToastKind::Success,
-                        ));
-                    }
-                    Err(e) => self.toast = Some((format!("Save failed: {e}"), ToastKind::Error)),
-                }
+                self.save_as(filename, data.into_bytes());
                 #[cfg(target_arch = "wasm32")]
                 match trigger_browser_download(filename, "application/json", data.as_bytes()) {
                     Ok(()) => {
@@ -1795,24 +1805,7 @@ impl TaxCraftApp {
             Ok(plain) => match encrypt_return_vault(&plain, &self.vault_passphrase) {
                 Ok(enc) => {
                     #[cfg(not(target_arch = "wasm32"))]
-                    match write_private_file(filename, &enc) {
-                        Ok(()) => {
-                            let abs = std::env::current_dir()
-                                .map(|d| d.join(filename))
-                                .unwrap_or_else(|_| PathBuf::from(filename));
-                            self.toast = Some((
-                                format!(
-                                    "Saved Argon2id + AES-256-GCM encrypted vault -> {}",
-                                    abs.display()
-                                ),
-                                ToastKind::Success,
-                            ));
-                        }
-                        Err(e) => {
-                            self.toast =
-                                Some((format!("Vault write failed: {e}"), ToastKind::Error))
-                        }
-                    }
+                    self.save_as(filename, enc);
                     #[cfg(target_arch = "wasm32")]
                     match trigger_browser_download(filename, "application/octet-stream", &enc) {
                         Ok(()) => {
@@ -2363,6 +2356,10 @@ impl TaxCraftApp {
 
 impl eframe::App for TaxCraftApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.egui_ctx = ctx.clone();
+        }
         if self.applied_theme != Some(self.theme) {
             apply_theme_style(ctx, self.theme);
             self.applied_theme = Some(self.theme);
@@ -3134,7 +3131,7 @@ impl eframe::App for TaxCraftApp {
                                                 pill(ui, if IS_WEB { "ZERO-UPLOAD SANDBOX" } else { "HARDENED INTAKE" }, pal.emerald, pal.emerald_bg);
                                                 ui.add_space(6.0);
                                                 ui.label(semi(
-                                                    if IS_WEB { "CSP-Locked WASM & Encrypted Vaults" } else { "Air-Gapped OCR & 0600 Local Files" },
+                                                    if IS_WEB { "CSP-Locked WASM & Encrypted Vaults" } else { "Reads Slips Offline & Saves Locally" },
                                                     14.5,
                                                     pal.text_primary,
                                                 ));
@@ -3142,7 +3139,7 @@ impl eframe::App for TaxCraftApp {
                                                     if IS_WEB {
                                                         "Enforces Content-Security-Policy (connect-src 'self') so your browser cannot transmit tax data to third parties, and seals saved returns with Argon2id + AES-256-GCM before download."
                                                     } else {
-                                                        "Document intake enforces a 25 MiB cap, rejects symlinks, wipes OCR temp files immediately, and writes saved returns with 0600 owner-only permissions."
+                                                        "Document intake enforces a 25 MiB cap, rejects symlinks, wipes OCR temp files immediately, and on Mac and Linux makes saved returns readable only by you."
                                                     },
                                                     12.5,
                                                     pal.text_secondary,
@@ -4771,7 +4768,7 @@ impl eframe::App for TaxCraftApp {
                                                         if IS_WEB {
                                                             "Downloads .tcreturn.json straight from your browser—nothing saved on any server."
                                                         } else {
-                                                            "Owner-only (0600) .tcreturn.json archive for next year."
+                                                            "Keep a copy on this computer for next year."
                                                         },
                                                         12.0,
                                                         pal.text_secondary,
@@ -4893,7 +4890,7 @@ impl eframe::App for TaxCraftApp {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write_private_file(path: &str, bytes: &[u8]) -> Result<(), String> {
+fn write_private_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::io::Write;
@@ -4943,7 +4940,7 @@ fn main() -> eframe::Result {
     std::panic::set_hook(Box::new(|info| {
         let msg = format!("TaxCraft panic: {info}\n");
         eprintln!("{msg}");
-        let _ = std::fs::write("/tmp/taxcraft-crash.log", msg);
+        let _ = std::fs::write(std::env::temp_dir().join("taxcraft-crash.log"), msg);
     }));
     let app_icon = Arc::new(egui::IconData {
         rgba: APP_ICON_RGBA_128.to_vec(),
@@ -4969,7 +4966,10 @@ fn main() -> eframe::Result {
         }),
     );
     if let Err(ref e) = res {
-        let _ = std::fs::write("/tmp/taxcraft-crash.log", format!("eframe error: {e}\n"));
+        let _ = std::fs::write(
+            std::env::temp_dir().join("taxcraft-crash.log"),
+            format!("eframe error: {e}\n"),
+        );
     }
     res
 }
@@ -5010,4 +5010,18 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::write_private_file;
+
+    #[test]
+    fn saved_files_can_be_replaced_with_shorter_ones() {
+        let path = std::env::temp_dir().join(format!("taxcraft-save-{}.json", std::process::id()));
+        write_private_file(&path, b"a long first version").unwrap();
+        write_private_file(&path, b"short").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"short");
+        std::fs::remove_file(&path).unwrap();
+    }
 }

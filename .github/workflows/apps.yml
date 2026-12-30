@@ -1,0 +1,89 @@
+name: Desktop apps
+
+# Builds the Windows and Mac apps, installs each one, and checks that it opens.
+# Download them from the finished run, then attach them to a release.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [packaging/**, .github/workflows/apps.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        shell: bash
+        env:
+          # Includes the C runtime, so people don't have to install it
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked -p tc-ui
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" packaging\windows.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist-app/*.exe
+          if-no-files-found: error
+      - name: Install it and check that it opens
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist-app\*Setup.exe).FullName
+          Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\TaxCraft"
+          # Build machines have no graphics card. This software driver stands in for one, in this test only.
+          Invoke-WebRequest https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z -OutFile mesa.7z
+          if ((Get-FileHash mesa.7z).Hash -ne '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c') { throw 'unexpected driver file' }
+          7z x mesa.7z -omesa | Out-Null
+          Copy-Item mesa\x64\*.dll $dir
+          $p = Start-Process "$dir\TaxCraft.exe" -PassThru
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $img.Size)
+          $img.Save("$pwd\windows.png")
+          if ($p.HasExited) { Get-Content "$env:TEMP\taxcraft-crash.log" -ErrorAction SilentlyContinue; throw "TaxCraft closed with code $($p.ExitCode)" }
+          "Window: $((Get-Process -Id $p.Id).MainWindowTitle)"
+          Stop-Process -Id $p.Id
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-screenshot
+          path: windows.png
+
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: packaging/mac.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac
+          path: dist-app/*.dmg
+          if-no-files-found: error
+      - name: Install it and check that it opens
+        run: |
+          vol="$(hdiutil attach -nobrowse dist-app/*.dmg | awk -F'\t' '/Volumes/{print $NF}')"
+          cp -R "$vol/TaxCraft.app" /Applications/
+          hdiutil detach "$vol"
+          lipo -archs /Applications/TaxCraft.app/Contents/MacOS/TaxCraft
+          open /Applications/TaxCraft.app
+          sleep 15
+          screencapture -x mac.png || true
+          pgrep -x TaxCraft || { cat "$TMPDIR/taxcraft-crash.log" || true; echo "TaxCraft closed"; exit 1; }
+          pkill -x TaxCraft
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mac-screenshot
+          path: mac.png

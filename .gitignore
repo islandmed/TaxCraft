@@ -8,3 +8,4 @@
 *.swp
 *.bak
 .wrangler/
+/dist-app

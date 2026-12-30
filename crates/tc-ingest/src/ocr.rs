@@ -112,9 +112,23 @@ fn detect_institution(text_lower: &str, fname_lower: &str) -> Option<String> {
     None
 }
 
+/// Runs a helper program without flashing a console window on Windows.
+#[cfg(not(target_arch = "wasm32"))]
+fn quiet_command(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn run_pdftotext(path: &Path) -> Result<String, String> {
-    let out = Command::new("pdftotext")
+    let out = quiet_command("pdftotext")
         .arg("-layout")
         .arg(path)
         .arg("-")
@@ -128,7 +142,7 @@ fn run_pdftotext(path: &Path) -> Result<String, String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run_tesseract_file(path: &Path) -> Result<String, String> {
-    let out = Command::new("tesseract")
+    let out = quiet_command("tesseract")
         .arg(path)
         .arg("stdout")
         .arg("--psm")
@@ -148,7 +162,7 @@ fn run_pdf_ocr_fallback(path: &Path) -> Result<String, String> {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let tmp_prefix = std::env::temp_dir().join(format!("tc_ocr_{}_{}", std::process::id(), nanos));
-    let render = Command::new("pdftoppm")
+    let render = quiet_command("pdftoppm")
         .arg("-png")
         .arg("-f")
         .arg("1")
