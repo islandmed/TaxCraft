@@ -4953,6 +4953,7 @@ fn main() -> eframe::Result {
             .with_inner_size([1240.0, 840.0])
             .with_min_inner_size([480.0, 520.0])
             .with_icon(app_icon)
+            .with_app_id("app.taxcraft.desktop")
             .with_title("TaxCraft 2026 — Simple, Private US & Canada Taxes"),
         ..Default::default()
     };

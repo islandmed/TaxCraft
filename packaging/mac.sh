@@ -60,7 +60,7 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
 fi
 
 ln -s /Applications "$stage/Applications"
-dmg="$out/TaxCraft-$version-Mac.dmg"
+dmg="$out/TaxCraft-$version-macos-universal.dmg"
 for try in 1 2 3; do hdiutil create -volname TaxCraft -srcfolder "$stage" -format UDZO -ov "$dmg" && break; sleep 5; done
 hdiutil verify "$dmg"
 if [ -n "${SIGN_IDENTITY:-}" ]; then

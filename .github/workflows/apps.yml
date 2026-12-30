@@ -1,6 +1,6 @@
 name: Desktop apps
 
-# Builds the Windows and Mac apps, installs each one, and checks that it opens.
+# Builds the Windows, Mac and Linux apps, installs each one, and checks that it opens.
 # Download them from the finished run, then attach them to a release.
 on:
   workflow_dispatch:
@@ -28,15 +28,23 @@ jobs:
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" packaging\windows.iss
           if ($LASTEXITCODE) { exit 1 }
+          # The same app as a zip that needs no installing
+          $top = "dist-app\TaxCraft-$v"
+          New-Item -ItemType Directory $top | Out-Null
+          Copy-Item target\release\taxcraft-ui.exe "$top\TaxCraft.exe"
+          Copy-Item LICENSE-MIT, LICENSE-APACHE, assets\fonts\OFL-*.txt $top
+          Compress-Archive $top "dist-app\TaxCraft-$v-windows-x64-portable.zip"
       - uses: actions/upload-artifact@v7
         with:
           name: windows
-          path: dist-app/*.exe
+          path: |
+            dist-app/*.exe
+            dist-app/*.zip
           if-no-files-found: error
       - name: Install it and check that it opens
         shell: pwsh
         run: |
-          $setup = (Get-ChildItem dist-app\*Setup.exe).FullName
+          $setup = (Get-ChildItem dist-app\*setup.exe).FullName
           Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           $dir = "$env:LOCALAPPDATA\Programs\TaxCraft"
           # Build machines have no graphics card. This software driver stands in for one, in this test only.
@@ -44,6 +52,10 @@ jobs:
           if ((Get-FileHash mesa.7z).Hash -ne '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c') { throw 'unexpected driver file' }
           7z x mesa.7z -omesa | Out-Null
           Copy-Item mesa\x64\*.dll $dir
+          # The zip must hold exactly the app that was installed
+          Expand-Archive (Get-ChildItem dist-app\*portable.zip).FullName unzipped
+          $zipped = (Get-ChildItem unzipped\*\TaxCraft.exe).FullName
+          if ((Get-FileHash $zipped).Hash -ne (Get-FileHash "$dir\TaxCraft.exe").Hash) { throw 'the zip has a different app' }
           $p = Start-Process "$dir\TaxCraft.exe" -PassThru
           Start-Sleep 15
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -117,3 +129,33 @@ jobs:
         with:
           name: mac-screenshot
           path: mac.png
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: packaging/linux.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist-app/*.AppImage
+          if-no-files-found: error
+      - name: Check that it opens
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy xvfb imagemagick libgl1-mesa-dri libgl1 libegl1 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+          cp dist-app/*.AppImage taxcraft.AppImage; chmod +x taxcraft.AppImage
+          cat > check.sh <<'S'
+          APPIMAGE_EXTRACT_AND_RUN=1 ./taxcraft.AppImage & app=$!
+          sleep 15
+          import -window root linux.png
+          kill -0 $app || { cat /tmp/taxcraft-crash.log; echo "TaxCraft closed"; exit 1; }
+          pkill -x taxcraft
+          S
+          xvfb-run -a -s "-screen 0 1280x900x24" bash check.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linux-screenshot
+          path: linux.png
