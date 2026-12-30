@@ -1,0 +1,22 @@
+{
+  "name": "TaxCraft 2026 — Private US & Canada Taxes",
+  "short_name": "TaxCraft",
+  "description": "Free, zero-cloud US & Canada tax software running locally in WebAssembly.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0B1120",
+  "theme_color": "#0F172A",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "./icon-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

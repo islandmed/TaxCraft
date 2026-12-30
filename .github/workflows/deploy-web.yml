@@ -1,0 +1,26 @@
+name: Build TaxCraft WebAssembly App
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-bindgen-cli
+        run: |
+          WBG_VER=$(awk '/name = "wasm-bindgen"/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
+          cargo install --locked wasm-bindgen-cli --version "$WBG_VER"
+      - name: Build static WebApp bundle
+        run: bash ./web/build-web.sh
+      - name: Upload WebApp static artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: taxcraft-webapp-dist
+          path: web/dist

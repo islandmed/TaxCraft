@@ -1,0 +1,12 @@
+date,source,description,category,currency,amount
+2026-01-31,Gumroad,Brush & Asset Pack Payout,payout,USD,14250.00
+2026-02-28,Patreon,Monthly Creator Membership,payout,USD,9800.00
+2026-04-15,Stripe,Client 3D Character Sculpt Invoice #104,income,USD,28500.00
+2026-06-20,Fab,Unreal Marketplace Royalty Payout,payout,USD,18400.00
+2026-09-10,Stripe,Indie Studio Retainer,income,CAD,22000.00
+2026-02-05,Newegg,RTX Workstation GPU Upgrade,hardware,USD,-2899.00
+2026-03-12,Wacom,Pen Display Replacement,hardware,USD,-1150.00
+2026-04-01,Anthropic,Claude API & Cloud Build Compute,software,USD,-1920.00
+2026-05-15,Upwork,Rigging & Retopo Subcontractor,contractor,USD,-4800.00
+2026-07-01,Stripe,Payment Processing Fees,fee,USD,-2340.00
+2026-10-01,Telus,Home Studio Fiber Internet & Space Share,studio,CAD,-3100.00

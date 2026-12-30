@@ -1,0 +1,20 @@
+{
+  "country": "CA",
+  "taxpayer_name": "Jordan Chen (BC 3D Creator)",
+  "province": "BC",
+  "employment_t4_cents": 5200000,
+  "freelance_gross_cents": 7800000,
+  "expenses": {
+    "hardware_equipment_cents": 380000,
+    "software_cloud_cents": 240000,
+    "home_studio_cents": 320000,
+    "contractors_cents": 450000,
+    "platform_fees_cents": 260000,
+    "other_cents": 90000
+  },
+  "interest_dividends_cents": 120000,
+  "capital_gains_cents": 600000,
+  "rrsp_fhsa_contrib_cents": 1400000,
+  "foreign_tax_paid_cents": 0,
+  "tax_withheld_cents": 2600000
+}

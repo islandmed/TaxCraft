@@ -1,0 +1,31 @@
+# Production Caddyfile for https://taxcraft.app (100% Client-Side WebAssembly)
+# Caddy automatically provisions and renews Let's Encrypt TLS certificates for taxcraft.app!
+# Note: .app domains are HSTS-preloaded globally and strictly require HTTPS.
+#
+# Usage:
+#   1. Point Porkbun A/AAAA DNS records for taxcraft.app & www.taxcraft.app to this server.
+#   2. Build static WASM bundle: ./web/build-web.sh
+#   3. Copy web/dist to /srv/taxcraft/dist and run: caddy run --config deploy/Caddyfile
+
+www.taxcraft.app {
+    redir https://taxcraft.app{uri} permanent
+}
+
+taxcraft.app {
+    root * /srv/taxcraft/dist
+    encode zstd gzip
+    file_server
+
+    header {
+        Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        Permissions-Policy "camera=(), microphone=(), geolocation=(), interest-cohort=()"
+        # Stops the page from contacting any other site:
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    }
+
+    @wasm path *.wasm
+    header @wasm Cache-Control "public, max-age=31536000, immutable"
+}

@@ -1,0 +1,16 @@
+[package]
+name = "tc-ingest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+csv.workspace = true
+tc-core.workspace = true
+tc-rules.workspace = true
+serde.workspace = true
+lopdf = { version = "0.48.0", default-features = false }
+
+# lopdf uses getrandom 0.4, which needs an explicit browser backend on wasm32.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }

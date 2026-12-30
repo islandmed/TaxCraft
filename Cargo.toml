@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/tc-core",
+    "crates/tc-rules",
+    "crates/tc-ingest",
+    "crates/tc-pdf",
+    "crates/tc-cli",
+    "crates/tc-mcp",
+    "crates/tc-ui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+csv = "1"
+eframe = "0.31"
+egui = "0.31"
+rfd = "0.15"
+tc-core = { path = "crates/tc-core" }
+tc-rules = { path = "crates/tc-rules" }
+tc-ingest = { path = "crates/tc-ingest" }
+tc-pdf = { path = "crates/tc-pdf" }

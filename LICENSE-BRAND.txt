@@ -1,0 +1,29 @@
+TaxCraft Brand, Trademark & Official Service Policy
+=====================================================
+
+While the TaxCraft source code in this repository is dual-licensed under
+MIT OR Apache-2.0 (see LICENSE-MIT and LICENSE-APACHE), the TaxCraft name,
+logos, app icons, brand assets, and official e-file relay service identities
+are NOT granted under MIT or Apache-2.0.
+
+Why this exists (especially for tax software):
+Taxpayers must be able to verify that a tax binary or e-file endpoint is an
+authentic, unmodified, officially signed TaxCraft release—not a spoofed fork
+attempting to harvest SSNs, SINs, or financial records.
+
+What you MAY do:
+- Fork, modify, compile, and redistribute the source code under MIT OR Apache-2.0.
+- State factually that your fork is "based on TaxCraft" or "derived from TaxCraft".
+
+What you MAY NOT do without prior written permission:
+- Distribute modified binaries, installers, app-store builds, or hosted services
+  under the "TaxCraft" name, logo, or emblem.
+- Imply official IRS MeF or CRA NETFILE certification, endorsement, or
+  affiliation with TaxCraft or its certified transmission relay.
+- Reuse official TaxCraft signing certificates, ETIN/Software IDs, or CRA
+  NETFILE Software Developer Package (SDP) credentials.
+
+Official Certified Transmission Services:
+Electronic filing transmission relays (IRS MeF / CRA NETFILE) are operated
+separately under applicable IRS Publication 3112 / 4557 and CRA NETFILE
+certification rules and are not part of the open-source license grant.

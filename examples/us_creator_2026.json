@@ -1,0 +1,22 @@
+{
+  "country": "US",
+  "taxpayer_name": "Alex Mercer (3D Artist / Indie Creator)",
+  "filing_status": "Single",
+  "state_code": "WA",
+  "wages_w2_cents": 4500000,
+  "freelance_gross_cents": 9200000,
+  "expenses": {
+    "hardware_equipment_cents": 420000,
+    "software_cloud_cents": 285000,
+    "home_studio_cents": 360000,
+    "contractors_cents": 650000,
+    "platform_fees_cents": 315000,
+    "other_cents": 120000
+  },
+  "interest_dividends_cents": 145000,
+  "long_term_cap_gains_cents": 850000,
+  "retirement_contrib_cents": 1200000,
+  "itemized_deductions_cents": 0,
+  "foreign_tax_paid_cents": 0,
+  "federal_withheld_cents": 2200000
+}
