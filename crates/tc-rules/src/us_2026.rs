@@ -1,6 +1,6 @@
 use crate::CreatorExpenses;
 use crate::retirement_2026::{UsAgeBand, UsRetirementAccount, summarize_us_retirement};
-use crate::us_states_2026::{AdditionalStateFiling, calculate_us_multistate_2026};
+use crate::us_states_2026::{AdditionalStateFiling, StateInput, calculate_us_multistate_2026};
 use serde::{Deserialize, Serialize};
 use tc_core::{Bracket, Currency, LineItem, Money, TaxReturnResult, eval_brackets, rate_bps};
 
@@ -255,7 +255,7 @@ const US_2026_HOH: &[Bracket] = &[
 ];
 
 /// 2026 IRS Social Security Wage Base: $184,500.
-const US_2026_SS_WAGE_BASE_DOLLARS: i64 = 184_500;
+pub(crate) const US_2026_SS_WAGE_BASE_DOLLARS: i64 = 184_500;
 
 /// 2026 Child Tax Credit per qualifying child (Rev. Proc. 2025-32 sec. 4.05).
 const US_2026_CTC_DOLLARS: i64 = 2_200;
@@ -903,9 +903,31 @@ pub fn calculate_us_2026(input: &UsReturnInput2026) -> TaxReturnResult {
         &input.state_code,
         input.home_state_withheld_cents,
         &input.additional_states,
-        status,
-        agi,
-        taxable_income,
+        &StateInput {
+            status,
+            agi: agi.cents,
+            federal_taxable: taxable_income.cents,
+            total_income: before_ss.cents,
+            taxable_social_security: taxable_ss.cents,
+            pension: pension.cents,
+            wages: wages.cents,
+            business_profit: biz_net_pos.cents,
+            long_term_gains: ltcg.sub(capital_loss).max_zero().cents,
+            federal_income_tax: income_tax_after_credits.sub(refundable).cents,
+            federal_deduction: used_deduction.cents,
+            overtime_deduction: overtime.cents,
+            tips_deduction: tips.cents,
+            schedule_1a: schedule_1a.cents,
+            itemized_without_salt: itemized.sub(itemized_salt).cents,
+            itemized_on_federal: itemizing,
+            children,
+            other_dependents: care_people - children,
+            age_65: input.age_65,
+            spouse_65: input.spouse_65,
+            blind: input.blind,
+            spouse_blind: input.spouse_blind,
+            claimed_as_dependent: dependent,
+        },
     );
     let total_withheld = federal_payments.add(state_out.total_state_withheld);
     let federal_tax = income_tax_after_credits.add(other_taxes).sub(refundable);
@@ -1608,6 +1630,8 @@ mod tests {
         let r = us(|i| {
             i.wages_w2_cents = 100_000_00;
             i.long_term_cap_gains_cents = 900_000_00;
+            // Washington would add its own tax on the gain
+            i.state_code = "TX".into();
         });
         assert_eq!(line(&r, "1040.line_16"), 170_090_00);
         assert_eq!(line(&r, "6251.line_11"), 12_830_00);

@@ -1,5 +1,6 @@
 use crate::CreatorExpenses;
 use crate::ca_2026::{CaProvince, CaProvinceAllocation, normalize_ca_allocations};
+use crate::us_2026::US_2026_SS_WAGE_BASE_DOLLARS;
 use serde::{Deserialize, Serialize};
 use tc_core::{Currency, LineItem, Money, TaxReturnResult, rate_bps};
 
@@ -88,8 +89,31 @@ pub fn calculate_business_2026(input: &BusinessReturnInput2026) -> TaxReturnResu
     let gross = m(input.gross_revenue_cents).max_zero();
     let owner_sal = m(input.owner_salary_cents).max_zero();
     let opex = input.expenses.total(cur).max_zero();
-    let total_ded = owner_sal.add(opex);
-    let taxable = gross.sub(total_ded).max_zero();
+    // A US company also pays its half of Social Security and Medicare on the salary
+    let wage_base = m(US_2026_SS_WAGE_BASE_DOLLARS * 100);
+    let payroll = if input.entity == BusinessEntityType::CaCorpT2 {
+        m(0)
+    } else {
+        owner_sal
+            .min(wage_base)
+            .mul_bps(620)
+            .add(owner_sal.mul_bps(145))
+    };
+    let total_ded = owner_sal.add(opex).add(payroll);
+    let profit = gross.sub(total_ded);
+    let taxable = profit.max_zero();
+    let payroll_line = |id: &str, form: &str, line: &str| LineItem {
+        id: id.into(),
+        form: form.into(),
+        line_ref: line.into(),
+        label: "Employer Social Security and Medicare on that salary".into(),
+        amount: payroll,
+        formula: format!(
+            "6.2% of salary up to {wage_base} + 1.45% of all of it. Paid with Form 941."
+        ),
+        citation: format!("IRS {form}, {line} (taxes and licenses)"),
+        inputs: vec![format!("owner_salary = {owner_sal}")],
+    };
     let paid = m(input.corporate_tax_instalments_cents).max_zero();
 
     match input.entity {
@@ -118,15 +142,16 @@ pub fn calculate_business_2026(input: &BusinessReturnInput2026) -> TaxReturnResu
                     citation: "IRS Form 1120, Line 12".into(),
                     inputs: vec![format!("owner_salary = {owner_sal}")],
                 },
+                payroll_line("1120.line_17", "Form 1120", "Line 17"),
                 LineItem {
-                    id: "1120.line_27".into(),
+                    id: "1120.line_26".into(),
                     form: "Form 1120".into(),
-                    line_ref: "Line 27".into(),
-                    label: "Other operating business deductions".into(),
+                    line_ref: "Lines 13-26".into(),
+                    label: "Other business expenses".into(),
                     amount: opex,
                     formula: "Hardware + Software/Cloud + Studio + Contractors + Fees + Other"
                         .into(),
-                    citation: "IRS Form 1120, Lines 13-27".into(),
+                    citation: "IRS Form 1120, Lines 13-26".into(),
                     inputs: input.expenses.summary_parts(cur),
                 },
                 LineItem {
@@ -135,7 +160,9 @@ pub fn calculate_business_2026(input: &BusinessReturnInput2026) -> TaxReturnResu
                     line_ref: "Line 30".into(),
                     label: "Corporate taxable income".into(),
                     amount: taxable,
-                    formula: format!("{gross} gross - {owner_sal} salary - {opex} opex"),
+                    formula: format!(
+                        "{gross} income - {owner_sal} salary - {payroll} payroll tax - {opex} expenses = {profit}"
+                    ),
                     citation: "IRS Form 1120, Line 30".into(),
                     inputs: vec![format!("total_deductions = {total_ded}")],
                 },
@@ -168,12 +195,30 @@ pub fn calculate_business_2026(input: &BusinessReturnInput2026) -> TaxReturnResu
                 effective_rate_bps: rate_bps(fed_tax, gross),
                 marginal_rate_bps: 2_100,
                 lines,
-                notes: vec!["Form 1120 C-Corp calculated at 21% flat federal rate ($0 business tier upsell).".into()],
+                notes: {
+                    let mut notes = vec![
+                        "State corporate income tax isn't included. Most states charge one.".into(),
+                        "The employer's payroll tax on the owner's salary is worked out for you. Don't also enter it as an expense.".into(),
+                    ];
+                    if profit.cents < 0 {
+                        notes.push(format!(
+                            "The company lost {}. A corporation can carry that loss into later years.",
+                            m(-profit.cents)
+                        ));
+                    }
+                    notes
+                },
             }
         }
         BusinessEntityType::UsSCorp1120S => {
             // S-Corp pays $0 entity-level federal income tax; net profit passes to owner K-1 without 15.3% SE tax!
-            let se_savings_est = taxable.mul_bps(1_413);
+            // What a sole owner would pay on this profit: Social Security stops at the wage
+            // base, and the salary has used some of it already
+            let se_base = taxable.mul_bps(9_235);
+            let se_savings_est = se_base
+                .min(wage_base.sub(owner_sal).max_zero())
+                .mul_bps(1_240)
+                .add(se_base.mul_bps(290));
             let lines = vec![
                 LineItem {
                     id: "1120s.line_1a".into(),
@@ -195,6 +240,7 @@ pub fn calculate_business_2026(input: &BusinessReturnInput2026) -> TaxReturnResu
                     citation: "IRS Form 1120-S, Line 7".into(),
                     inputs: vec![format!("owner_salary = {owner_sal}")],
                 },
+                payroll_line("1120s.line_12", "Form 1120-S", "Line 12"),
                 LineItem {
                     id: "1120s.line_20".into(),
                     form: "Form 1120-S".into(),
@@ -209,10 +255,14 @@ pub fn calculate_business_2026(input: &BusinessReturnInput2026) -> TaxReturnResu
                     id: "1120s.k1_box1".into(),
                     form: "Schedule K-1".into(),
                     line_ref: "Box 1".into(),
-                    label: "Ordinary business income passed through to owner".into(),
-                    amount: taxable,
+                    label: if profit.cents < 0 {
+                        "Business loss passed through to the owners".into()
+                    } else {
+                        "Business income passed through to the owners".into()
+                    },
+                    amount: profit,
                     formula: format!(
-                        "{gross} - {owner_sal} salary - {opex} opex (passes to personal 1040)"
+                        "{gross} income - {owner_sal} salary - {payroll} payroll tax - {opex} expenses. Goes on the owners' own returns."
                     ),
                     citation: "IRS Schedule K-1 (Form 1120-S), Box 1".into(),
                     inputs: vec![format!("est_se_tax_saved_vs_sole_prop = {se_savings_est}")],
@@ -224,7 +274,7 @@ pub fn calculate_business_2026(input: &BusinessReturnInput2026) -> TaxReturnResu
                 tax_year: 2026,
                 currency: cur,
                 gross_income: gross,
-                net_business_income: taxable,
+                net_business_income: profit,
                 taxable_income: taxable,
                 federal_tax: Money::zero(cur),
                 regional_tax: Money::zero(cur),
@@ -236,9 +286,15 @@ pub fn calculate_business_2026(input: &BusinessReturnInput2026) -> TaxReturnResu
                 effective_rate_bps: 0,
                 marginal_rate_bps: 0,
                 lines,
-                notes: vec![format!(
-                    "S-Corp pays $0 entity-level federal tax; K-1 pass-through ({taxable}) avoids ~{se_savings_est} in SE tax vs. Sole Prop."
-                )],
+                notes: vec![
+                    if profit.cents < 0 {
+                        "The loss goes to the owners' own returns. How much they can use depends on what they've put into the company.".into()
+                    } else {
+                        format!("The company pays no federal income tax. The owners pay it on {profit} on their own returns, without about {se_savings_est} of self-employment tax.")
+                    },
+                    "Some states still charge S-Corps, such as California's 1.5% (at least $800). That isn't included.".into(),
+                    "The employer's payroll tax on the owner's salary is worked out for you. Don't also enter it as an expense.".into(),
+                ],
             }
         }
         BusinessEntityType::CaCorpT2 => {
@@ -445,9 +501,33 @@ mod tests {
         inp.expenses = CreatorExpenses::default();
         inp.expenses.software_cloud_cents = 40_000_00;
         let res = calculate_business_2026(&inp);
-        // Taxable = 100k -> 21% = $21,000 exact!
-        assert_eq!(res.taxable_income.cents, 100_000_00);
-        assert_eq!(res.total_tax.cents, 21_000_00);
+        // 200,000 - 60,000 - 40,000 - 4,590 employer payroll tax (7.65% of the salary)
+        assert_eq!(res.taxable_income.cents, 95_410_00);
+        assert_eq!(res.total_tax.cents, 20_036_10);
+    }
+
+    #[test]
+    fn us_scorp_passes_profit_and_loss_to_the_owners() {
+        let mut inp = BusinessReturnInput2026::default();
+        inp.entity = BusinessEntityType::UsSCorp1120S;
+        inp.owner_salary_cents = 200_000_00;
+        inp.expenses = CreatorExpenses::default();
+        inp.gross_revenue_cents = 400_000_00;
+        // Employer tax: 6.2% of 184,500 + 1.45% of 200,000 = 11,439 + 2,900
+        let res = calculate_business_2026(&inp);
+        assert_eq!(
+            res.find_line("1120s.k1_box1").unwrap().amount.cents,
+            185_661_00
+        );
+        assert_eq!(res.total_tax.cents, 0);
+        // The salary already used the whole Social Security base: 2.9% of 92.35% is left
+        assert!(res.notes[0].contains("4,972.28"), "{}", res.notes[0]);
+        inp.gross_revenue_cents = 150_000_00;
+        let res = calculate_business_2026(&inp);
+        assert_eq!(
+            res.find_line("1120s.k1_box1").unwrap().amount.cents,
+            -64_339_00
+        );
     }
 
     #[test]

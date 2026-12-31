@@ -3,6 +3,8 @@
 use tc_core::TaxReturnResult;
 use tc_rules::ca_2026::{CaProvince, CaReturnInput2026, CaSupport};
 use tc_rules::us_2026::{UsFilingStatus, UsReturnInput2026};
+pub use tc_rules::us_states_2026::NO_WAGE_TAX_STATES;
+use tc_rules::us_states_2026::{UNCONFIRMED_STATES, local_tax_hint, state_name_for_code};
 
 /// Answers to the quick questions on the Profile step.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -55,7 +57,69 @@ fn unanswered() -> Gap {
     )
 }
 
-pub const NO_WAGE_TAX_STATES: [&str; 9] = ["AK", "FL", "NV", "NH", "SD", "TN", "TX", "WA", "WY"];
+/// What TaxCraft leaves out of one state's tax for this return.
+fn state_gap(code: &str, i: &UsReturnInput2026, agi: i64) -> Gap {
+    let name = state_name_for_code(code);
+    let unconfirmed = UNCONFIRMED_STATES.contains(&code) || code == "AR" && agi > 95_000_00;
+    let mut say = Vec::new();
+    if unconfirmed {
+        say.push(format!(
+            "Not every 2026 figure for {name} could be confirmed, so treat its tax as an estimate."
+        ));
+    }
+    say.push(format!("{name}'s own credits, such as ones for children, renters or lower incomes, aren't included. Your tax may be lower."));
+    if let Some(local) = local_tax_hint(code) {
+        say.push(format!("Local tax isn't included: {local}."));
+    }
+    // These states' rules for retirement income are already in the figure
+    let pension_done = ["IL", "MS", "PA"].contains(&code) || code == "IA" && i.age_65;
+    if i.pension_cents > 0 && !pension_done {
+        say.push(format!(
+            "{name} may treat pensions and retirement withdrawals differently from the figure here."
+        ));
+    }
+    if i.social_security_cents > 0 && ["MN", "MT", "NM", "RI", "UT", "VT"].contains(&code) {
+        say.push(format!(
+            "{name} may tax less of your Social Security than shown."
+        ));
+    }
+    if i.long_term_cap_gains_cents > 0 && ["AZ", "HI", "ID", "MD", "NM", "VT"].contains(&code) {
+        say.push(format!(
+            "{name} has its own rule for long-term gains that isn't included."
+        ));
+    }
+    if i.tips_cents + i.overtime_premium_cents > 0 {
+        say.push(format!(
+            "Check whether {name} has its own break for tips or overtime."
+        ));
+    }
+    let itemized = i.mortgage_interest_cents + i.charity_donations_cents + i.medical_expenses_cents;
+    if itemized.max(i.itemized_deductions_cents) > 5_000_00 {
+        say.push(format!(
+            "If you itemize for {name}, property tax and the state's own limits aren't counted."
+        ));
+    }
+    if i.filing_status == UsFilingStatus::MarriedFilingJointly
+        && ["AR", "DE", "KY", "MO", "OH", "VA"].contains(&code)
+    {
+        say.push(format!(
+            "If you both earn money, {name} can charge a couple less than shown."
+        ));
+    }
+    if agi > 250_000_00 && ["CA", "CO", "ME", "MD"].contains(&code) {
+        say.push(format!(
+            "{name} also shrinks deductions or credits at your income. You may owe more."
+        ));
+    }
+    gap(
+        if unconfirmed {
+            "State tax not fully checked"
+        } else {
+            "State credits and local tax"
+        },
+        say.join(" "),
+    )
+}
 
 pub fn us_gaps(i: &UsReturnInput2026, res: &TaxReturnResult, s: &Situation) -> Vec<Gap> {
     let mut g = Vec::new();
@@ -125,16 +189,18 @@ pub fn us_gaps(i: &UsReturnInput2026, res: &TaxReturnResult, s: &Situation) -> V
             "The Credit for the Elderly or the Disabled isn't included. Your tax may be lower.",
         ));
     }
-    let mut states = vec![i.state_code.as_str()];
-    states.extend(i.additional_states.iter().map(|a| a.state_code.as_str()));
-    states.retain(|c| !NO_WAGE_TAX_STATES.contains(c));
+    let mut states: Vec<&str> = std::iter::once(&i.state_code)
+        .chain(i.additional_states.iter().map(|a| &a.state_code))
+        .map(String::as_str)
+        .filter(|c| state_name_for_code(c) != "Federal Only" && !NO_WAGE_TAX_STATES.contains(c))
+        .collect();
+    states.sort_unstable();
     states.dedup();
-    if !states.is_empty() {
-        g.push(gap("State tax not checked", format!("The {} tax here is an estimate. Its 2026 rates haven't been checked against the state's own.", states.join(" and "))));
-    } else if i.state_code == "WA" && i.long_term_cap_gains_cents > 250_000_00 {
+    g.extend(states.iter().map(|c| state_gap(c, i, agi)));
+    if !i.additional_states.is_empty() {
         g.push(gap(
-            "Washington capital gains tax",
-            "TaxCraft's figure for this tax hasn't been checked.",
+            "More than one state",
+            "TaxCraft splits each state's tax by your share of income there. Some neighbouring states have agreements that change this.",
         ));
     }
     g
@@ -370,7 +436,7 @@ mod tests {
                 |i| (i.wages_w2_cents, i.state_code) = (65_000_00, "CA".into()),
                 NONE
             ),
-            ["State tax not checked"]
+            ["State credits and local tax"]
         );
         assert_eq!(
             us(
@@ -379,6 +445,13 @@ mod tests {
                 NONE
             ),
             [] as [&str; 0]
+        );
+        assert_eq!(
+            us(
+                |i| (i.wages_w2_cents, i.state_code) = (65_000_00, "MD".into()),
+                NONE
+            ),
+            ["State tax not fully checked"]
         );
     }
 }
