@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0F172A" />
+  <meta name="description" content="Free US and Canada tax software. See your 2026 refund as you type. Your numbers stay on your device." />
+  <link rel="canonical" href="https://taxcraft.app/" />
+  <meta name="robots" content="noindex" />
+  <title>TaxCraft 2026 — Private US &amp; Canada Tax WebApp</title>
+  <link rel="icon" type="image/png" sizes="64x64" href="../icon-small.png" />
+  <link rel="apple-touch-icon" href="../icon-touch.png" />
+  <link rel="manifest" href="../manifest.json" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    html {
+      background: #161922;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+    }
+    #tc_stage {
+      flex: 1 1 auto;
+      min-height: 0;
+      position: relative;
+    }
+    canvas#taxcraft_canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      inset: 0;
+      outline: none;
+    }
+    #tc_loading {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: #0B1120;
+      color: #F1F5F9;
+      z-index: 10;
+    }
+    #tc_loading img {
+      width: 72px;
+      height: 72px;
+      border-radius: 16px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
+    }
+    #tc_loading .title {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    #tc_loading .sub {
+      font-size: 13px;
+      color: #94A3B8;
+    }
+    #tc_loading .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #DCFCE7;
+      color: #047857;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+  </style>
+</head>
+<body>
+  <div id="tc_stage">
+  <div id="tc_loading">
+    <img src="../icon-touch.png" alt="TaxCraft" />
+    <div class="title">TaxCraft 2026</div>
+    <span class="badge">100% CLIENT-SIDE WEBASSEMBLY &bull; ZERO UPLOADS</span>
+    <div class="sub">Loading pure-Rust tax engine locally in your browser&hellip;</div>
+  </div>
+  <canvas id="taxcraft_canvas"></canvas>
+  </div>
+  <script>
+    // The app's drawing code asks for low-precision numbers. Some phones (Pixel 10) really use them,
+    // which cuts and shifts the letters. Ask for full precision wherever the phone has it.
+    for (const kind of [self.WebGLRenderingContext, self.WebGL2RenderingContext]) {
+      if (!kind) continue;
+      const send = kind.prototype.shaderSource;
+      kind.prototype.shaderSource = function (shader, code) {
+        const full = this.getShaderPrecisionFormat(this.FRAGMENT_SHADER, this.HIGH_FLOAT);
+        send.call(this, shader, full && full.precision > 0 ? code.replace(/precision mediump float/g, 'precision highp float') : code);
+      };
+    }
+  </script>
+  <script type="module">
+    // Right after an update, a cache can briefly return the wrong file. Try again with an address no cache has seen.
+    const start = async (fresh) => {
+      const app = await import(`../pkg/taxcraft_ui.js${fresh}`);
+      await app.default(`../pkg/taxcraft_ui_bg.wasm${fresh}`);
+    };
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    (async () => {
+      for (const delay of [0, 500, 3000, 8000]) {
+        try {
+          await wait(delay);
+          return await start(delay ? `?retry=${Date.now()}` : '');
+        } catch (err) {
+          console.error('TaxCraft failed to load:', err);
+        }
+      }
+      const el = document.getElementById('tc_loading');
+      if (el) {
+        el.innerHTML = '<p style="max-width:420px;text-align:center;line-height:1.5">TaxCraft couldn\'t start. Reload the page to try again.</p>';
+      }
+    })();
+  </script>
+  <script src="../count.js" defer></script>
+</body>
+</html>

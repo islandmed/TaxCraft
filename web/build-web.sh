@@ -22,7 +22,10 @@ wasm-bindgen \
   "$ROOT_DIR/target/wasm32-unknown-unknown/release/taxcraft-ui.wasm"
 
 echo "==> Copying static PWA shell, headers, and app icon..."
-cp "$ROOT_DIR/web/index.html" "$DIST_DIR/index.html"
+mkdir -p "$DIST_DIR/app"
+cp "$ROOT_DIR/web/index.html" "$ROOT_DIR/web/count.js" "$DIST_DIR/"
+cp "$ROOT_DIR/web/app/index.html" "$DIST_DIR/app/index.html"
+cp -r "$ROOT_DIR/web/site" "$DIST_DIR/site"
 # Without a 404 page, Cloudflare answers a missing file with index.html, and that can get cached as the app file.
 cp "$ROOT_DIR/web/404.html" "$DIST_DIR/404.html"
 cp "$ROOT_DIR/web/manifest.json" "$DIST_DIR/manifest.json"
@@ -39,11 +42,17 @@ fi
 # so with fixed names an update can pair an old JS file with a new WASM file and fail to start.
 BUILD_ID="$(cat "$DIST_DIR/pkg/taxcraft_ui.js" "$DIST_DIR/pkg/taxcraft_ui_bg.wasm" | sha256sum | cut -c1-12)"
 mv "$DIST_DIR/pkg" "$DIST_DIR/pkg-$BUILD_ID"
-sed -i "s#\./pkg/#./pkg-$BUILD_ID/#g" "$DIST_DIR/index.html"
-if [ "$(grep -c "\./pkg-$BUILD_ID/" "$DIST_DIR/index.html")" -ne 2 ]; then
-  echo "ERROR: index.html doesn't point at pkg-$BUILD_ID" >&2
+sed -i "s#\.\./pkg/#../pkg-$BUILD_ID/#g" "$DIST_DIR/app/index.html"
+if [ "$(grep -c "\.\./pkg-$BUILD_ID/" "$DIST_DIR/app/index.html")" -ne 2 ]; then
+  echo "ERROR: app/index.html doesn't point at pkg-$BUILD_ID" >&2
   exit 1
 fi
 
 echo "==> Done! Static WebApp bundle ready at: $DIST_DIR"
 ls -lh "$DIST_DIR" "$DIST_DIR/pkg-$BUILD_ID"
+
+# The front page's own files keep their names, so tag their addresses with their contents for the same reason.
+for f in site/pay.js site/griffin.webp site/app.webp count.js; do
+  tag="$(sha256sum "$DIST_DIR/$f" | cut -c1-8)"
+  sed -i "s#\(\./\|\"\.\./\)$f\"#\1$f?v=$tag\"#g" "$DIST_DIR/index.html" "$DIST_DIR/app/index.html"
+done

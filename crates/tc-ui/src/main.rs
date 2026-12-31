@@ -3555,7 +3555,20 @@ impl eframe::App for TaxCraftApp {
                                         14.5,
                                         pal.text_secondary,
                                     ));
-                                    ui.add_space(8.0);
+                                    ui.add_space(4.0);
+                                    egui::Frame::new()
+                                        .fill(pal.accent_bg)
+                                        .stroke(Stroke::new(1.0_f32, pal.accent))
+                                        .corner_radius(CornerRadius::same(10))
+                                        .inner_margin(Margin::symmetric(14, 8))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.label(semi("E-File is coming in 2027.", 15.0, pal.accent));
+                                                ui.label(body_txt("For your 2026 return, the last step shows you how to send it in.", 13.5, pal.text_primary));
+                                            });
+                                        });
+                                    ui.add_space(6.0);
 
                                     padded_card(ui, &pal, 14, 8.0, |ui| {
                                         ui.label(h2("1. Who are you filing for?", &pal));

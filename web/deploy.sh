@@ -13,7 +13,7 @@ pkg="$(cd dist && ls -d pkg-*)"
 for try in $(seq 1 12); do
   sleep 5
   # Ask for the page first. Requesting the app files before they arrive could cache a wrong answer.
-  if same "?check=$RANDOM" index.html && same "$pkg/taxcraft_ui.js?check=$RANDOM" "$pkg/taxcraft_ui.js" \
+  if same "?check=$RANDOM" index.html && same "app/?check=$RANDOM" app/index.html && same "$pkg/taxcraft_ui.js?check=$RANDOM" "$pkg/taxcraft_ui.js" \
     && same "$pkg/taxcraft_ui.js" "$pkg/taxcraft_ui.js" && same "$pkg/taxcraft_ui_bg.wasm" "$pkg/taxcraft_ui_bg.wasm"; then
     echo "Live: $pkg"
     exit 0

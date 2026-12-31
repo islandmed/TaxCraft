@@ -43,7 +43,7 @@ def summary(data, today, minute):
         # Every open, visible page reports once a minute, so the last full minute is who is there now
         "tiles": [("Active now", active.get(minute - 1, 0)), ("Visitors today", total("day", today)),
                   ("This week", total("week", monday)), ("This month", total("month", month))],
-        "use": [("Visits this month", total("open", month)), ("Slips read this month", total("slip", month)),
+        "use": [("App opened this month", total("open", month)), ("Slips read this month", total("slip", month)),
                 ("PDFs exported this month", total("pdf", month))],
         "days": [(d, counts.get((d.isoformat(), "day"), 0)) for d in days],
         "countries": sorted(countries.items(), key=lambda c: -c[1])[:12],
