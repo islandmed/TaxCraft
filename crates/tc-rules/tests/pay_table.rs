@@ -59,8 +59,10 @@ fn website_slider_matches_the_app() {
     if std::env::var_os("UPDATE_PAY_TABLE").is_some() {
         std::fs::write(path, &want).unwrap();
     }
+    // Git on Windows checks text files out with \r\n
+    let found = std::fs::read_to_string(path).unwrap_or_default();
     assert!(
-        std::fs::read_to_string(path).unwrap_or_default() == want,
+        found.replace("\r\n", "\n") == want,
         "web/site/pay.js is out of date"
     );
 }
