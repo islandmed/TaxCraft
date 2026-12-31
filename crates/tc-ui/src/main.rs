@@ -319,6 +319,25 @@ fn blank_us() -> UsReturnInput2026 {
         medical_expenses_cents: 0,
         foreign_tax_paid_cents: 0,
         federal_withheld_cents: 0,
+        qualified_dividends_cents: 0,
+        capital_loss_cents: 0,
+        pension_cents: 0,
+        social_security_cents: 0,
+        other_income_cents: 0,
+        tips_cents: 0,
+        overtime_premium_cents: 0,
+        car_loan_interest_cents: 0,
+        se_health_insurance_cents: 0,
+        college_first_four_years_cents: 0,
+        college_other_cents: 0,
+        medicare_withheld_cents: 0,
+        other_dependents: 0,
+        age_65: false,
+        spouse_65: false,
+        blind: false,
+        spouse_blind: false,
+        claimed_as_dependent: false,
+        under_25: false,
     }
 }
 
@@ -634,20 +653,30 @@ fn pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) {
 }
 
 fn wizard_card(ui: &mut egui::Ui, pal: &Palette, body: impl FnOnce(&mut egui::Ui)) {
+    padded_card(ui, pal, 20, 14.0, body);
+}
+
+fn padded_card(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    pad: i8,
+    gap: f32,
+    body: impl FnOnce(&mut egui::Ui),
+) {
     let outer_w = ui.available_width();
     egui::Frame::new()
         .fill(pal.bg_card)
         .stroke(Stroke::new(1.0_f32, pal.border_subtle))
         .shadow(pal.card_shadow)
         .corner_radius(CornerRadius::same(14))
-        .inner_margin(Margin::same(20))
+        .inner_margin(Margin::same(pad))
         .show(ui, |ui| {
-            let inner_w = (outer_w - 42.0).max(200.0);
+            let inner_w = (outer_w - 2.0 - 2.0 * f32::from(pad)).max(200.0);
             ui.set_min_width(inner_w);
             ui.set_max_width(inner_w);
             body(ui);
         });
-    ui.add_space(14.0);
+    ui.add_space(gap);
 }
 
 /// Opens in a new tab: in the browser, a plain link would replace the app and lose the numbers entered.
@@ -696,7 +725,7 @@ fn choice_tile(
         .fill(fill)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(14))
+        .inner_margin(Margin::symmetric(14, 11))
         .show(ui, |ui| {
             let inner_w = (outer_w - 32.0).max(110.0);
             ui.set_min_width(inner_w);
@@ -717,6 +746,120 @@ fn choice_tile(
         .response
         .interact(egui::Sense::click())
         .clicked()
+}
+
+/// Amounts that go with the ticked questions. Hidden boxes never keep money in the return.
+fn us_question_details(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    s: &coverage::Situation,
+    us: &mut UsReturnInput2026,
+) {
+    if s.benefits || s.tips_overtime_car || s.student || s.spouse_or_dependant {
+        ui.add_space(8.0);
+        ui.separator();
+    }
+    if s.benefits {
+        dollar_row(
+            ui,
+            pal,
+            "Social Security",
+            "SSA-1099 box 5",
+            &mut us.social_security_cents,
+            "$",
+        );
+        dollar_row(
+            ui,
+            pal,
+            "Pensions and IRA withdrawals",
+            "1099-R box 2a",
+            &mut us.pension_cents,
+            "$",
+        );
+        dollar_row(
+            ui,
+            pal,
+            "Unemployment and other income",
+            "1099-G box 1",
+            &mut us.other_income_cents,
+            "$",
+        );
+    } else {
+        (
+            us.social_security_cents,
+            us.pension_cents,
+            us.other_income_cents,
+        ) = (0, 0, 0);
+    }
+    if s.tips_overtime_car {
+        dollar_row(
+            ui,
+            pal,
+            "Tips",
+            "W-2 box 12, code TP. Already part of your wages",
+            &mut us.tips_cents,
+            "$",
+        );
+        dollar_row(
+            ui,
+            pal,
+            "Overtime premium",
+            "W-2 box 12, code TT. Only the extra half of time-and-a-half",
+            &mut us.overtime_premium_cents,
+            "$",
+        );
+        dollar_row(
+            ui,
+            pal,
+            "Car loan interest",
+            "Form 1098-VLI. New car, assembled in the US, loan from 2025 or later",
+            &mut us.car_loan_interest_cents,
+            "$",
+        );
+    } else {
+        (
+            us.tips_cents,
+            us.overtime_premium_cents,
+            us.car_loan_interest_cents,
+        ) = (0, 0, 0);
+    }
+    if s.student {
+        dollar_row(
+            ui,
+            pal,
+            "Tuition and books, first four years",
+            "Form 1098-T, for one student at least half-time",
+            &mut us.college_first_four_years_cents,
+            "$",
+        );
+        dollar_row(
+            ui,
+            pal,
+            "Tuition, any other courses",
+            "Form 1098-T. Don't repeat the amount above",
+            &mut us.college_other_cents,
+            "$",
+        );
+    } else {
+        (us.college_first_four_years_cents, us.college_other_cents) = (0, 0);
+    }
+    if s.spouse_or_dependant {
+        us.other_dependents = us.other_dependents.max(1);
+        ui.horizontal(|ui| {
+            ui.label(med_txt("How many people?", 14.0, pal.text_primary));
+            ui.add(egui::DragValue::new(&mut us.other_dependents).range(1..=12));
+        });
+        ui.add(
+            egui::Label::new(body_txt(
+                "Don't count your spouse, or children under 17.",
+                12.2,
+                pal.text_dim,
+            ))
+            .wrap(),
+        );
+    } else {
+        us.other_dependents = 0;
+    }
 }
 
 fn styled_text_input(
@@ -1223,10 +1366,12 @@ impl TaxCraftApp {
         let Some(rep) = &self.brokerage else { return };
         match self.country {
             CountryMode::Us2026 => {
-                self.us.long_term_cap_gains_cents = rep.long_term_net_gain.cents.max(0);
-                if rep.short_term_net_gain.cents > 0 {
-                    self.us.interest_dividends_cents += rep.short_term_net_gain.cents;
-                }
+                let long = rep.long_term_net_gain.cents;
+                let short = rep.short_term_net_gain.cents;
+                let net = long + short;
+                self.us.capital_loss_cents = (-net).max(0);
+                self.us.long_term_cap_gains_cents = long.min(net).max(0);
+                self.us.interest_dividends_cents += short.min(net).max(0);
             }
             CountryMode::Ca2026 => {
                 self.ca.capital_gains_cents = rep.total_net_gain.cents.max(0);
@@ -1896,6 +2041,7 @@ impl TaxCraftApp {
         }
         if let Ok(us) = serde_json::from_slice::<UsReturnInput2026>(&plain) {
             self.us = us;
+            self.situation = coverage::Situation::from_us(&self.us);
             self.country = CountryMode::Us2026;
             self.scope = FilingScope::Personal;
             self.toast = Some((
@@ -1956,6 +2102,7 @@ impl TaxCraftApp {
     fn questions_answered(&self) -> bool {
         match self.country {
             CountryMode::Ca2026 => coverage::ca_answered(&self.ca, &self.situation),
+            CountryMode::Us2026 => coverage::us_answered(&self.us, &self.situation),
             _ => self.situation.answered(),
         }
     }
@@ -2096,11 +2243,13 @@ impl TaxCraftApp {
         let us = self.country == CountryMode::Us2026;
         let s = &mut self.situation;
         let ca = &mut self.ca;
+        let fed = &mut self.us;
+        let joint = fed.filing_status == UsFilingStatus::MarriedFilingJointly;
         ui.add_space(12.0);
         wizard_card(ui, pal, |ui| {
             ui.label(h2("Does any of this apply to you?", pal));
             let why = if us {
-                "TaxCraft uses this to tell you if something is missing from your return."
+                "These change your deductions and credits."
             } else {
                 "This adds the credits you can claim, and tells you if something is missing."
             };
@@ -2108,13 +2257,33 @@ impl TaxCraftApp {
             ui.add_space(8.0);
             let mut supports = ca.supports != CaSupport::Nobody;
             let mut questions: Vec<(&str, &mut bool)> = if us {
-                vec![
-                    ("I'm 65 or older", &mut s.age_65),
-                    (
-                        "I support a parent or other adult",
-                        &mut s.spouse_or_dependant,
-                    ),
-                ]
+                let mut v = vec![
+                    ("I was under 25 on December 31, 2026", &mut fed.under_25),
+                    ("I was born before January 2, 1962", &mut fed.age_65),
+                ];
+                if joint {
+                    v.push((
+                        "My spouse was born before January 2, 1962",
+                        &mut fed.spouse_65,
+                    ));
+                }
+                v.push(("I'm legally blind", &mut fed.blind));
+                if joint {
+                    v.push(("My spouse is legally blind", &mut fed.spouse_blind));
+                }
+                v.push((
+                    "Someone else can claim me as a dependent",
+                    &mut fed.claimed_as_dependent,
+                ));
+                v.push((
+                    "I got Social Security, a pension or unemployment",
+                    &mut s.benefits,
+                ));
+                v.push((
+                    "I support a parent, an adult or a child 17 or older",
+                    &mut s.spouse_or_dependant,
+                ));
+                v
             } else {
                 vec![
                     ("I was 65 or older on December 31, 2026", &mut ca.age_65),
@@ -2124,7 +2293,14 @@ impl TaxCraftApp {
                     ),
                 ]
             };
-            questions.push(("I have a disability", &mut s.disability));
+            questions.push((
+                if us {
+                    "I retired on permanent disability"
+                } else {
+                    "I have a disability"
+                },
+                &mut s.disability,
+            ));
             if us {
                 questions.push(("I paid college tuition", &mut s.student));
                 questions.push((
@@ -2132,6 +2308,10 @@ impl TaxCraftApp {
                     &mut s.tips_overtime_car,
                 ));
                 questions.push(("I pay city or local income tax", &mut s.local_tax));
+                questions.push((
+                    "I had health insurance from HealthCare.gov or my state's marketplace",
+                    &mut s.marketplace,
+                ));
             }
             let mut picked = false;
             for (label, value) in questions {
@@ -2145,12 +2325,17 @@ impl TaxCraftApp {
                     none_apply: true,
                     ..Default::default()
                 };
-                if !us {
+                if us {
+                    (fed.under_25, fed.age_65, fed.spouse_65) = (false, false, false);
+                    (fed.blind, fed.spouse_blind) = (false, false);
+                    fed.claimed_as_dependent = false;
+                } else {
                     ca.age_65 = false;
                     supports = false;
                 }
             }
             if us {
+                us_question_details(ui, pal, s, fed);
                 return;
             }
             match (supports, ca.supports) {
@@ -3197,8 +3382,7 @@ impl eframe::App for TaxCraftApp {
 
                             match self.step {
                                 WizardStep::Welcome => {
-                                    ui.add_space(4.0);
-                                    let narrow = ui.available_width() < 560.0;
+                                                                        let narrow = ui.available_width() < 560.0;
                                     let title = h1("Let's do your 2026 taxes.", &pal);
                                     if narrow {
                                         ui.add(egui::Label::new(title.clone()).wrap());
@@ -3228,69 +3412,69 @@ impl eframe::App for TaxCraftApp {
                                     });
                                     ui.label(body_txt(
                                         if IS_WEB {
-                                            "Answer two quick questions and TaxCraft builds a custom flow—computed locally in your browser with zero server uploads."
+                                            "Answer two quick questions to start. Your numbers never leave your browser."
                                         } else {
-                                            "Answer two quick questions and TaxCraft builds a custom flow just for you—100% offline."
+                                            "Answer two quick questions to start. Your numbers never leave this computer."
                                         },
                                         14.5,
                                         pal.text_secondary,
                                     ));
-                                    ui.add_space(14.0);
+                                    ui.add_space(8.0);
 
-                                    wizard_card(ui, &pal, |ui| {
+                                    padded_card(ui, &pal, 14, 8.0, |ui| {
                                         ui.label(h2("1. Who are you filing for?", &pal));
-                                        ui.add_space(10.0);
+                                        ui.add_space(6.0);
                                         if ui.available_width() >= 540.0 {
                                             ui.columns(3, |cols| {
-                                                if choice_tile(&mut cols[0], &pal, self.scope == FilingScope::Personal, "1040 / T1", "Personal", "Employees, families, investors & sole proprietors") {
+                                                if choice_tile(&mut cols[0], &pal, self.scope == FilingScope::Personal, "1040 / T1", "Personal", "Jobs, families, self-employed") {
                                                     self.scope = FilingScope::Personal;
                                                 }
-                                                if choice_tile(&mut cols[1], &pal, self.scope == FilingScope::Business, "1120 / T2", "Business (Corp)", "US C-Corp, S-Corp, or Canada CCPC corporation") {
+                                                if choice_tile(&mut cols[1], &pal, self.scope == FilingScope::Business, "1120 / T2", "Business (Corp)", "US or Canadian corporation") {
                                                     self.scope = FilingScope::Business;
                                                 }
-                                                if choice_tile(&mut cols[2], &pal, self.scope == FilingScope::PersonalAndBusiness, "OWNER + CORP", "Both", "File your corporation & link salary to personal") {
+                                                if choice_tile(&mut cols[2], &pal, self.scope == FilingScope::PersonalAndBusiness, "OWNER + CORP", "Both", "Your corporation and you") {
                                                     self.scope = FilingScope::PersonalAndBusiness;
                                                 }
                                             });
                                         } else {
-                                            if choice_tile(ui, &pal, self.scope == FilingScope::Personal, "1040 / T1", "Personal", "Employees, families, investors & sole proprietors") {
+                                            if choice_tile(ui, &pal, self.scope == FilingScope::Personal, "1040 / T1", "Personal", "Jobs, families, self-employed") {
                                                 self.scope = FilingScope::Personal;
                                             }
                                             ui.add_space(6.0);
-                                            if choice_tile(ui, &pal, self.scope == FilingScope::Business, "1120 / T2", "Business (Corp)", "US C-Corp, S-Corp, or Canada CCPC corporation") {
+                                            if choice_tile(ui, &pal, self.scope == FilingScope::Business, "1120 / T2", "Business (Corp)", "US or Canadian corporation") {
                                                 self.scope = FilingScope::Business;
                                             }
                                             ui.add_space(6.0);
-                                            if choice_tile(ui, &pal, self.scope == FilingScope::PersonalAndBusiness, "OWNER + CORP", "Both", "File your corporation & link salary to personal") {
+                                            if choice_tile(ui, &pal, self.scope == FilingScope::PersonalAndBusiness, "OWNER + CORP", "Both", "Your corporation and you") {
                                                 self.scope = FilingScope::PersonalAndBusiness;
                                             }
                                         }
                                     });
 
-                                    wizard_card(ui, &pal, |ui| {
+                                    padded_card(ui, &pal, 14, 8.0, |ui| {
                                         ui.label(h2("2. Where are you filing?", &pal));
-                                        ui.add_space(10.0);
+                                        ui.add_space(6.0);
                                         if ui.available_width() >= 540.0 {
                                             ui.columns(3, |cols| {
-                                                if choice_tile(&mut cols[0], &pal, self.country == CountryMode::Us2026, "IRS + ALL 50 + DC", "United States", "Federal 1040 / 1120 + all 50 states & multi-state at $0") {
+                                                if choice_tile(&mut cols[0], &pal, self.country == CountryMode::Us2026, "IRS + ALL 50 + DC", "United States", "Federal, 50 states and DC") {
                                                     self.country = CountryMode::Us2026;
                                                     if self.biz.entity == BusinessEntityType::CaCorpT2 {
                                                         self.biz.entity = BusinessEntityType::UsCCorp1120;
                                                     }
                                                     self.selected_line_id = Some("1040.line_16".into());
                                                 }
-                                                if choice_tile(&mut cols[1], &pal, self.country == CountryMode::Ca2026, "CRA + ALL 13", "Canada", "Federal T1 / T2 + all 13 provinces, QC & T2203") {
+                                                if choice_tile(&mut cols[1], &pal, self.country == CountryMode::Ca2026, "CRA + ALL 13", "Canada", "Federal, provinces, territories") {
                                                     self.country = CountryMode::Ca2026;
                                                     self.biz.entity = BusinessEntityType::CaCorpT2;
                                                     self.selected_line_id = Some("t1.line_42000".into());
                                                 }
-                                                if choice_tile(&mut cols[2], &pal, self.country == CountryMode::CrossBorder, "DUAL FILING", "US <-> Canada", "Cross-border USD/CAD FX & Form 1116 credit") {
+                                                if choice_tile(&mut cols[2], &pal, self.country == CountryMode::CrossBorder, "DUAL FILING", "US <-> Canada", "Income in both countries") {
                                                     self.country = CountryMode::CrossBorder;
                                                     self.selected_line_id = Some("t1.line_43500".into());
                                                 }
                                             });
                                         } else {
-                                            if choice_tile(ui, &pal, self.country == CountryMode::Us2026, "IRS + ALL 50 + DC", "United States", "Federal 1040 / 1120 + all 50 states & multi-state at $0") {
+                                            if choice_tile(ui, &pal, self.country == CountryMode::Us2026, "IRS + ALL 50 + DC", "United States", "Federal, 50 states and DC") {
                                                 self.country = CountryMode::Us2026;
                                                 if self.biz.entity == BusinessEntityType::CaCorpT2 {
                                                     self.biz.entity = BusinessEntityType::UsCCorp1120;
@@ -3298,13 +3482,13 @@ impl eframe::App for TaxCraftApp {
                                                 self.selected_line_id = Some("1040.line_16".into());
                                             }
                                             ui.add_space(6.0);
-                                            if choice_tile(ui, &pal, self.country == CountryMode::Ca2026, "CRA + ALL 13", "Canada", "Federal T1 / T2 + all 13 provinces, QC & T2203") {
+                                            if choice_tile(ui, &pal, self.country == CountryMode::Ca2026, "CRA + ALL 13", "Canada", "Federal, provinces, territories") {
                                                 self.country = CountryMode::Ca2026;
                                                 self.biz.entity = BusinessEntityType::CaCorpT2;
                                                 self.selected_line_id = Some("t1.line_42000".into());
                                             }
                                             ui.add_space(6.0);
-                                            if choice_tile(ui, &pal, self.country == CountryMode::CrossBorder, "DUAL FILING", "US <-> Canada", "Cross-border USD/CAD FX & Form 1116 credit") {
+                                            if choice_tile(ui, &pal, self.country == CountryMode::CrossBorder, "DUAL FILING", "US <-> Canada", "Income in both countries") {
                                                 self.country = CountryMode::CrossBorder;
                                                 self.selected_line_id = Some("t1.line_43500".into());
                                             }
@@ -3420,6 +3604,8 @@ impl eframe::App for TaxCraftApp {
                                                         (UsFilingStatus::Single, "Single"),
                                                         (UsFilingStatus::MarriedFilingJointly, "Married Filing Jointly"),
                                                         (UsFilingStatus::HeadOfHousehold, "Head of Household"),
+                                                        (UsFilingStatus::MarriedFilingSeparately, "Married Filing Separately"),
+                                                        (UsFilingStatus::QualifyingSurvivingSpouse, "Surviving Spouse with a Child"),
                                                     ] {
                                                         let active = self.us.filing_status == st;
                                                         let b = egui::Button::new(semi(lbl, 12.8, if active { pal.accent_fg } else { pal.text_primary }))
@@ -3455,7 +3641,7 @@ impl eframe::App for TaxCraftApp {
                                                 });
 
                                                 ui.add_space(10.0);
-                                                let ms_open = self.show_multi_state || !self.us.additional_states.is_empty() || self.us.home_state_withheld_cents > 0;
+                                                let ms_open = self.show_multi_state || !self.us.additional_states.is_empty();
                                                 if ui.button(if ms_open {
                                                     "Hide Multi-State Options"
                                                 } else {
@@ -3464,7 +3650,7 @@ impl eframe::App for TaxCraftApp {
                                                     self.show_multi_state = !ms_open;
                                                 }
 
-                                                if self.show_multi_state || !self.us.additional_states.is_empty() || self.us.home_state_withheld_cents > 0 {
+                                                if self.show_multi_state || !self.us.additional_states.is_empty() {
                                                     ui.add_space(6.0);
                                                     egui::Frame::new()
                                                         .fill(pal.bg_well)
@@ -3975,7 +4161,13 @@ impl eframe::App for TaxCraftApp {
                                     wizard_card(ui, &pal, |ui| match self.country {
                                         CountryMode::Us2026 => {
                                             dollar_row(ui, &pal, "W-2 Wages, tips, other compensation", "Found in W-2 Box 1", &mut self.us.wages_w2_cents, "$");
-                                            dollar_row(ui, &pal, "Tax Already Withheld / Paid", "W-2 Box 2 + Box 17 + quarterly payments", &mut self.us.federal_withheld_cents, "$");
+                                            dollar_row(ui, &pal, "Federal Tax Already Withheld", "W-2 Box 2, plus any quarterly payments to the IRS", &mut self.us.federal_withheld_cents, "$");
+                                            if !coverage::NO_WAGE_TAX_STATES.contains(&self.us.state_code.as_str()) {
+                                                dollar_row(ui, &pal, "State Tax Already Withheld", "W-2 Box 17, plus any quarterly payments to your state", &mut self.us.home_state_withheld_cents, "$");
+                                            }
+                                            if self.us.wages_w2_cents > 200_000_00 {
+                                                dollar_row(ui, &pal, "Medicare Tax Withheld", "W-2 Box 6. Employers take extra on pay over $200,000", &mut self.us.medicare_withheld_cents, "$");
+                                            }
                                         }
                                         CountryMode::Ca2026 => {
                                             dollar_row(ui, &pal, "T4 Employment Income", "Found in T4 Box 14", &mut self.ca.employment_t4_cents, "CA$");
@@ -3993,7 +4185,7 @@ impl eframe::App for TaxCraftApp {
                                     ui.label(h1("Family, Dependents & Childcare", &pal));
                                     ui.label(body_txt(
                                         if self.country == CountryMode::Us2026 {
-                                            "TaxCraft automatically computes your Child Tax Credit ($2,200/child) and Form 2441 Childcare Credit."
+                                            "TaxCraft works out your Child Tax Credit, Earned Income Credit and childcare credit."
                                         } else {
                                             "Claim eligible daycare, camp, and caregiver expenses on Form T778 (Line 21400) to directly reduce taxable income."
                                         },
@@ -4019,7 +4211,7 @@ impl eframe::App for TaxCraftApp {
                                                 });
                                             });
                                             ui.add_space(10.0);
-                                            dollar_row(ui, &pal, "Child & Dependent Care Expenses Paid", "Daycare, after-school care, day camps (Form 2441)", &mut self.us.childcare_expenses_cents, "$");
+                                            dollar_row(ui, &pal, "Child & Dependent Care Expenses Paid", "For children under 13, so you could work. If married, you both need to have worked", &mut self.us.childcare_expenses_cents, "$");
                                         } else {
                                             dollar_row(ui, &pal, "Eligible Child Care Expenses Paid", "Daycare, nanny, nursery school, day camps (CRA Form T778 Line 21400)", &mut self.ca.childcare_expenses_cents, "CA$");
                                         }
@@ -4040,12 +4232,12 @@ impl eframe::App for TaxCraftApp {
                                     ui.add_space(12.0);
                                     wizard_card(ui, &pal, |ui| {
                                         if self.country == CountryMode::Us2026 {
-                                            dollar_row(ui, &pal, "Student Loan Interest Paid", "Deductible even with Standard Deduction (up to $2,500 cap)", &mut self.us.student_loan_interest_cents, "$");
+                                            dollar_row(ui, &pal, "Student Loan Interest Paid", "Up to $2,500. Less at higher incomes", &mut self.us.student_loan_interest_cents, "$");
                                             ui.separator();
                                             ui.label(semi("Schedule A Itemized Items (Auto-Compared vs. Standard Deduction)", 13.5, pal.text_secondary));
                                             ui.add_space(6.0);
-                                            dollar_row(ui, &pal, "Charitable Donations", "Cash & qualified 501(c)(3) gifts", &mut self.us.charity_donations_cents, "$");
-                                            dollar_row(ui, &pal, "Mortgage Interest Paid", "Form 1098 Box 1", &mut self.us.mortgage_interest_cents, "$");
+                                            dollar_row(ui, &pal, "Charitable Donations", "Cash gifts to registered charities. Counts a little even if you don't itemize", &mut self.us.charity_donations_cents, "$");
+                                            dollar_row(ui, &pal, "Mortgage Interest Paid", "Form 1098 Box 1. Only the share on your first $750,000 of debt", &mut self.us.mortgage_interest_cents, "$");
                                             dollar_row(ui, &pal, "State & Local Taxes + Property Tax (SALT)", "Capped at $40,400 (less above $505,000 income)", &mut self.us.state_local_tax_paid_cents, "$");
                                             dollar_row(ui, &pal, "Out-of-Pocket Medical Expenses", "Deductible portion above 7.5% of AGI", &mut self.us.medical_expenses_cents, "$");
                                         } else {
@@ -4134,7 +4326,11 @@ impl eframe::App for TaxCraftApp {
                                         ui.separator();
                                         if is_us {
                                             dollar_row(ui, &pal, "Interest & Ordinary Dividends", "1099-INT / 1099-DIV", &mut self.us.interest_dividends_cents, sym);
+                                            dollar_row(ui, &pal, "Qualified Dividends", "1099-DIV Box 1b. Already part of the amount above", &mut self.us.qualified_dividends_cents, sym);
                                             dollar_row(ui, &pal, "Net Long-Term Capital Gains", "Schedule D / Form 8949", &mut self.us.long_term_cap_gains_cents, sym);
+                                            if self.us.long_term_cap_gains_cents == 0 {
+                                                dollar_row(ui, &pal, "Net Capital Loss", "Up to $3,000 counts this year. The rest carries forward", &mut self.us.capital_loss_cents, sym);
+                                            }
                                         } else {
                                             dollar_row(ui, &pal, "Interest & Foreign Dividends", "T5 box 13 and box 15", &mut self.ca.interest_dividends_cents, sym);
                                             dollar_row(ui, &pal, "Eligible Canadian Dividends", "T5 box 24 (not box 25)", &mut self.ca.eligible_dividends_cents, sym);
@@ -4272,6 +4468,7 @@ impl eframe::App for TaxCraftApp {
                                             &self.us.retirement_accounts,
                                             self.us.retirement_contrib_cents,
                                             self.us.age_band,
+                                            self.us.filing_status == UsFilingStatus::MarriedFilingJointly,
                                         );
                                         wizard_card(ui, &pal, |ui| {
                                             ui.label(semi("Your Age Band (sets 2026 IRS Catch-Up Limits):", 13.5, pal.text_primary));
@@ -4464,6 +4661,7 @@ impl eframe::App for TaxCraftApp {
                                                 dollar_row(ui, &pal, "Contractors", "", &mut self.us.expenses.contractors_cents, "$");
                                                 dollar_row(ui, &pal, "Platform & Payment Fees", "", &mut self.us.expenses.platform_fees_cents, "$");
                                                 dollar_row(ui, &pal, "Other Business Expenses", "", &mut self.us.expenses.other_cents, "$");
+                                                dollar_row(ui, &pal, "Your Own Health Insurance", "Only if you couldn't join a plan through a job", &mut self.us.se_health_insurance_cents, "$");
                                             }
                                             CountryMode::Ca2026 => {
                                                 dollar_row(ui, &pal, "Gross Business Revenue (CAD)", "Form T2125", &mut self.ca.freelance_gross_cents, "CA$");

@@ -2,14 +2,14 @@
 
 use tc_core::TaxReturnResult;
 use tc_rules::ca_2026::{CaProvince, CaReturnInput2026, CaSupport};
-use tc_rules::retirement_2026::UsAgeBand;
 use tc_rules::us_2026::{UsFilingStatus, UsReturnInput2026};
 
 /// Answers to the quick questions on the Profile step.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Situation {
     pub none_apply: bool,
-    pub age_65: bool,
+    pub benefits: bool,
+    pub marketplace: bool,
     pub spouse_or_dependant: bool,
     pub disability: bool,
     pub student: bool,
@@ -20,6 +20,18 @@ pub struct Situation {
 impl Situation {
     pub fn answered(&self) -> bool {
         *self != Self::default()
+    }
+
+    /// Ticks the questions that match the amounts in a saved return.
+    pub fn from_us(i: &UsReturnInput2026) -> Self {
+        Self {
+            benefits: i.social_security_cents + i.pension_cents + i.other_income_cents > 0,
+            tips_overtime_car: i.tips_cents + i.overtime_premium_cents + i.car_loan_interest_cents
+                > 0,
+            student: i.college_first_four_years_cents + i.college_other_cents > 0,
+            spouse_or_dependant: i.other_dependents > 0,
+            ..Self::default()
+        }
     }
 }
 
@@ -51,65 +63,55 @@ pub fn us_gaps(i: &UsReturnInput2026, res: &TaxReturnResult, s: &Situation) -> V
     if gross == 0 {
         return g;
     }
-    if !s.answered() {
+    if !us_answered(i, s) {
         g.push(unanswered());
     }
     let joint = i.filing_status == UsFilingStatus::MarriedFilingJointly;
-    let high = if joint { 250_000_00 } else { 200_000_00 };
-    let investments = i.interest_dividends_cents + i.long_term_cap_gains_cents;
-    if gross > high && investments > 0 {
-        g.push(gap(
-            "Net Investment Income Tax",
-            "The extra 3.8% tax on investment income isn't included. You may owe more.",
-        ));
+    let separate = i.filing_status == UsFilingStatus::MarriedFilingSeparately;
+    let agi = res.find_line("1040.line_11").map_or(0, |l| l.amount.cents);
+    let single_top = |joint_amount: i64, other: i64| if joint { joint_amount } else { other };
+    if separate {
+        g.push(gap("Filing separately", "TaxCraft assumes you lived with your spouse in 2026 and that they aren't itemizing. If your spouse itemizes, you must too."));
     }
-    if i.wages_w2_cents + i.freelance_gross_cents > high {
-        g.push(gap(
-            "Additional Medicare Tax",
-            "The extra 0.9% tax on high earnings isn't included. You may owe more.",
-        ));
+    if joint && i.childcare_expenses_cents > 0 {
+        g.push(gap("Childcare credit", "TaxCraft assumes you and your spouse each earned at least as much as you paid for care. If not, the credit is smaller."));
     }
-    if gross > 500_000_00 {
-        g.push(gap(
-            "Alternative Minimum Tax",
-            "TaxCraft doesn't check for AMT. You may owe more.",
-        ));
+    if joint
+        && i.freelance_gross_cents > 0
+        && i.wages_w2_cents + i.freelance_gross_cents > 184_500_00
+    {
+        g.push(gap("Social Security limit", "TaxCraft counts both spouses' pay toward one $184,500 limit. Each of you has your own, so you may owe more self-employment tax."));
     }
-    let worked = i.wages_w2_cents + i.freelance_gross_cents > 0;
-    let eitc_limit = match (i.qualifying_children, joint) {
-        (0, false) => 21_000_00,
-        (0, true) => 29_000_00,
-        _ => 72_000_00,
+    let taxable_before_qbi =
+        res.taxable_income.cents + res.find_line("8995.line_15").map_or(0, |l| l.amount.cents);
+    if res.net_business_income.cents > 0 && taxable_before_qbi > single_top(403_500_00, 201_750_00)
+    {
+        g.push(gap("Business income deduction", "At your income this depends on your kind of work, employees and equipment. TaxCraft assumes no employees and a business that isn't a personal service like health, law or consulting."));
+    }
+    if i.itemized_deductions_cents > 0 && agi > 500_000_00 {
+        g.push(gap("Alternative Minimum Tax", "Enter your deductions one by one instead of as a total, so TaxCraft can check for this tax."));
+    }
+    let saves = i.retirement_contrib_cents > 0 || !i.retirement_accounts.is_empty();
+    let savers_limit = match i.filing_status {
+        UsFilingStatus::MarriedFilingJointly => 80_500_00,
+        UsFilingStatus::HeadOfHousehold => 60_375_00,
+        _ => 40_250_00,
     };
-    if worked && gross < eitc_limit {
-        g.push(gap(
-            "Earned Income Tax Credit",
-            "You may qualify for this credit. It isn't included, so your refund may be larger.",
-        ));
+    if saves && !i.claimed_as_dependent && agi <= savers_limit {
+        g.push(gap("Saver's Credit", "You may get a credit for your retirement savings (Form 8880). It isn't included, so your tax may be lower."));
     }
-    if i.qualifying_children > 0 && res.federal_tax.cents <= 0 {
-        g.push(gap(
-            "Refundable Child Tax Credit",
-            "The part paid out when you owe no tax isn't included. Your refund may be larger.",
-        ));
+    let students = i.college_first_four_years_cents > 0;
+    if students && i.under_25 && i.qualifying_children == 0 && i.other_dependents == 0 {
+        g.push(gap("College credit", "If you're under 24 and claiming your own tuition, the part paid out as a refund may not apply to you."));
     }
-    if i.childcare_expenses_cents > 0 {
-        g.push(gap(
-            "Childcare credit",
-            "The larger 2026 credit isn't included. Your tax may be lower.",
-        ));
+    if i.pension_cents > 0 && !i.age_65 {
+        g.push(gap("Early withdrawals", "Taking retirement money out before age 59 and a half usually adds a 10% tax. It isn't included."));
     }
-    if s.student {
-        g.push(gap("Education credits", "The American Opportunity and Lifetime Learning credits aren't included. Your tax may be lower."));
+    if i.foreign_tax_paid_cents > single_top(600_00, 300_00) {
+        g.push(gap("Foreign Tax Credit", "Form 1116 may limit this credit to the tax on your foreign income. TaxCraft doesn't apply that limit."));
     }
-    if s.age_65 || i.age_band == UsAgeBand::Age64Plus {
-        g.push(gap("65 or older", "If you're 65 or older, the extra deductions for your age aren't included. Social Security isn't handled either."));
-    }
-    if s.tips_overtime_car {
-        g.push(gap(
-            "Tips, overtime and car loans",
-            "The deductions for these aren't included. Your tax may be lower.",
-        ));
+    if s.marketplace {
+        g.push(gap("Marketplace health insurance", "You must file Form 8962 with your return. It isn't included, and it can change your refund a lot."));
     }
     if s.local_tax {
         g.push(gap(
@@ -117,11 +119,11 @@ pub fn us_gaps(i: &UsReturnInput2026, res: &TaxReturnResult, s: &Situation) -> V
             "Taxes like New York City's aren't included. You may owe more.",
         ));
     }
-    if s.spouse_or_dependant {
-        g.push(gap("Other dependents", "The credit for dependents who aren't qualifying children isn't included. Your tax may be lower."));
-    }
     if s.disability {
-        g.push(gap("Disability", "Disability and blindness deductions and credits aren't included. Your tax may be lower."));
+        g.push(gap(
+            "Disability",
+            "The Credit for the Elderly or the Disabled isn't included. Your tax may be lower.",
+        ));
     }
     let mut states = vec![i.state_code.as_str()];
     states.extend(i.additional_states.iter().map(|a| a.state_code.as_str()));
@@ -136,6 +138,17 @@ pub fn us_gaps(i: &UsReturnInput2026, res: &TaxReturnResult, s: &Situation) -> V
         ));
     }
     g
+}
+
+/// Some US answers live in the return itself because they change the tax.
+pub fn us_answered(i: &UsReturnInput2026, s: &Situation) -> bool {
+    s.answered()
+        || i.under_25
+        || i.age_65
+        || i.spouse_65
+        || i.blind
+        || i.spouse_blind
+        || i.claimed_as_dependent
 }
 
 /// In Canada, age and family answers live in the return itself because they change the tax.
@@ -244,7 +257,8 @@ mod tests {
 
     const NONE: Situation = Situation {
         none_apply: true,
-        age_65: false,
+        benefits: false,
+        marketplace: false,
         spouse_or_dependant: false,
         disability: false,
         student: false,
@@ -364,7 +378,7 @@ mod tests {
                     (300_000_00, 10_000_00, "TX".into()),
                 NONE
             ),
-            ["Net Investment Income Tax", "Additional Medicare Tax"]
+            [] as [&str; 0]
         );
     }
 }

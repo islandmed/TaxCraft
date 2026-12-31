@@ -141,6 +141,8 @@ pub fn calculate_cross_border_2026(input: &CrossBorderInput2026) -> CrossBorderR
         itemized_deductions_cents: 0,
         foreign_tax_paid_cents: ca_income_tax_usd.cents,
         federal_withheld_cents: input.us_withheld_usd_cents,
+        // The childless Earned Income Credit needs a home in the US
+        under_25: true,
         ..Default::default()
     };
     let us_return = calculate_us_2026(&us_input);

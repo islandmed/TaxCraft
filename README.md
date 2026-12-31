@@ -37,11 +37,11 @@
 | | Checked against official figures | Included, not checked yet |
 | :--- | :--- | :--- |
 | **Canada** | Federal tax and all provinces and territories except Quebec: employment income, dividends, spouse, age and pension credits | Quebec, self-employment, splitting income between provinces, corporations (T2) |
-| **United States** | None yet | Federal Form 1040, all 50 states and DC, corporations (1120, 1120-S) |
+| **United States** | Federal Form 1040: jobs, self-employment, investments, Social Security and pensions, family, childcare, college and Earned Income credits, tips and overtime, and the extra taxes at high incomes | State income taxes, corporations (1120, 1120-S) |
 | **Both** | | US and Canada cross-border returns |
 
-Not included: low-income tax reductions in Atlantic Canada, the Canada Workers Benefit, the US Earned Income Tax Credit,
-pension splitting, and disability credits. The app warns you if one of these may affect you.
+Not included: low-income tax reductions in Atlantic Canada, the Canada Workers Benefit,
+pension splitting, disability credits, US city income taxes, and the US health insurance marketplace credit. The app warns you if one of these may affect you.
 
 ## Run it yourself
 

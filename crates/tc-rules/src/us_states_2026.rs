@@ -820,7 +820,10 @@ pub fn calculate_us_state_2026(
     federal_taxable: Money,
 ) -> StateTaxOutput {
     let st = state_code.trim().to_uppercase();
-    let mult = if status == UsFilingStatus::MarriedFilingJointly {
+    let mult = if matches!(
+        status,
+        UsFilingStatus::MarriedFilingJointly | UsFilingStatus::QualifyingSurvivingSpouse
+    ) {
         2
     } else {
         1

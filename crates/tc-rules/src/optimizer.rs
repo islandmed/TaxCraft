@@ -33,7 +33,10 @@ pub struct IntelligenceReport {
 fn us_bracket_floors(status: UsFilingStatus) -> &'static [i64] {
     match status {
         UsFilingStatus::Single => &[12_400, 50_400, 105_700, 201_775, 256_225, 640_600],
-        UsFilingStatus::MarriedFilingJointly => {
+        UsFilingStatus::MarriedFilingSeparately => {
+            &[12_400, 50_400, 105_700, 201_775, 256_225, 384_350]
+        }
+        UsFilingStatus::MarriedFilingJointly | UsFilingStatus::QualifyingSurvivingSpouse => {
             &[24_800, 100_800, 211_400, 403_550, 512_450, 768_700]
         }
         UsFilingStatus::HeadOfHousehold => &[17_700, 67_450, 105_700, 201_750, 256_200, 640_600],
@@ -70,9 +73,9 @@ pub fn analyze_us_return(input: &UsReturnInput2026, res: &TaxReturnResult) -> In
 
     // 1. Exact Bracket-Drop Retirement Optimization
     let max_room = (if input.freelance_gross_cents > 0 {
-        69_000_00
+        72_000_00
     } else {
-        23_500_00
+        24_500_00
     } - input.retirement_contrib_cents)
         .max(0);
     if max_room >= 1_000_00 && res.taxable_income.cents > 12_400_00 {
@@ -125,8 +128,10 @@ pub fn analyze_us_return(input: &UsReturnInput2026, res: &TaxReturnResult) -> In
 
     // 2. Schedule A vs Standard Deduction "Bunching" Intelligence
     let std_ded_c = match input.filing_status {
-        UsFilingStatus::Single => 16_100_00,
-        UsFilingStatus::MarriedFilingJointly => 32_200_00,
+        UsFilingStatus::Single | UsFilingStatus::MarriedFilingSeparately => 16_100_00,
+        UsFilingStatus::MarriedFilingJointly | UsFilingStatus::QualifyingSurvivingSpouse => {
+            32_200_00
+        }
         UsFilingStatus::HeadOfHousehold => 24_150_00,
     };
     let itemized_c = input.charity_donations_cents
@@ -135,6 +140,7 @@ pub fn analyze_us_return(input: &UsReturnInput2026, res: &TaxReturnResult) -> In
             .state_local_tax_paid_cents
             .min(crate::us_2026::salt_cap_2026_cents(
                 res.find_line("1040.line_11").map_or(0, |l| l.amount.cents),
+                input.filing_status == UsFilingStatus::MarriedFilingSeparately,
             ));
     if itemized_c > 0 && itemized_c < std_ded_c {
         let gap = std_ded_c - itemized_c;

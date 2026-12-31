@@ -278,14 +278,17 @@ pub fn summarize_us_retirement(
     accounts: &[UsRetirementAccount],
     legacy_retirement_cents: i64,
     age_band: UsAgeBand,
+    joint: bool,
 ) -> UsRetirementSummary {
+    // A joint return holds both spouses' accounts, and each has their own limit
+    let people = if joint { 2 } else { 1 };
     let usd = |c: i64| Money::from_cents(c.max(0), Currency::USD);
     let mut k401_c = 0i64;
     let mut trad_ira_c = 0i64;
     let mut roth_ira_c = 0i64;
     let mut solo_c = 0i64;
     let mut hsa_c = 0i64;
-    let mut hsa_cap_c = 4_400_00i64;
+    let mut hsa_cap_c = 4_400_00i64 * people;
 
     if accounts.is_empty() {
         solo_c = legacy_retirement_cents.max(0);
@@ -306,8 +309,8 @@ pub fn summarize_us_retirement(
         }
     }
 
-    let k401_limit = age_band.limit_401k_cents();
-    let ira_limit = age_band.limit_ira_cents();
+    let k401_limit = age_band.limit_401k_cents() * people;
+    let ira_limit = age_band.limit_ira_cents() * people;
     let ira_combined = trad_ira_c + roth_ira_c;
     let trad_ded = trad_ira_c.min(ira_limit);
     let hsa_ded = hsa_c.min(hsa_cap_c);
@@ -425,7 +428,7 @@ mod tests {
                 amount_cents: 4_400_00,
             },
         ];
-        let sum = summarize_us_retirement(&accounts, 0, UsAgeBand::Under50);
+        let sum = summarize_us_retirement(&accounts, 0, UsAgeBand::Under50, false);
         // Combined 401k = $28,000 > $24,500 -> warning! Not double-deducted in Schedule 1.
         // Combined IRA = $9,000 > $7,500 -> warning!
         // Schedule 1 deduction = $5,000 Trad IRA + $4,400 HSA = $9,400
