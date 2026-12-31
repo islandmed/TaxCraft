@@ -624,6 +624,11 @@ fn apply_theme_style(ctx: &egui::Context, mode: ThemeMode) {
     v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, pal.border_strong);
     v.widgets.inactive.corner_radius = CornerRadius::same(9);
 
+    v.widgets.open.bg_fill = pal.bg_card_alt;
+    v.widgets.open.weak_bg_fill = pal.bg_card_alt;
+    v.widgets.open.bg_stroke = Stroke::new(1.0_f32, pal.accent.gamma_multiply(0.85));
+    v.widgets.open.corner_radius = CornerRadius::same(9);
+
     v.widgets.hovered.bg_fill = pal.bg_card_alt;
     v.widgets.hovered.weak_bg_fill = pal.bg_card_alt;
     v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, pal.accent.gamma_multiply(0.85));
@@ -643,13 +648,55 @@ fn load_app_icon_texture(ctx: &egui::Context) -> egui::TextureHandle {
 }
 
 fn pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) {
+    let label = semi(text, 10.5, fg);
+    let font = FontId::new(10.5, semibold_family());
+    let text_w = ui.fonts(|f| f.layout_no_wrap(text.into(), font, fg).size().x);
+    let w = text_w + 19.0;
+    next_line_if_needed(ui, w);
+    let fits = w <= ui.available_width();
     egui::Frame::new()
         .fill(bg)
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(9, 3))
         .show(ui, |ui| {
-            ui.add(egui::Label::new(semi(text, 10.5, fg)).extend());
+            let label = egui::Label::new(label);
+            ui.add(if fits { label.extend() } else { label.wrap() });
         });
+}
+
+/// In a wrapping row, starts a new line when something `w` wide doesn't fit on this one.
+/// egui does this by itself for plain text and buttons, but not for groups.
+fn next_line_if_needed(ui: &mut egui::Ui, w: f32) {
+    let left = ui.available_size_before_wrap().x;
+    let at_start = left >= ui.max_rect().width() - 1.0;
+    if ui.layout().main_wrap() && ui.layout().is_horizontal() && !at_start && w > left {
+        ui.end_row();
+    }
+}
+
+fn fitted_slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) {
+    next_line_if_needed(ui, 330.0);
+    ui.spacing_mut().slider_width = (ui.available_width() - 90.0).clamp(100.0, 240.0);
+    ui.add(slider);
+}
+
+/// Text on the left and `right_w` kept free for what's on the right, so the two never overlap.
+fn split_row(
+    ui: &mut egui::Ui,
+    right_w: f32,
+    left: impl FnOnce(&mut egui::Ui),
+    right: impl FnOnce(&mut egui::Ui),
+) {
+    ui.horizontal(|ui| {
+        let left_w = (ui.available_width() - right_w - ui.spacing().item_spacing.x).max(60.0);
+        ui.vertical(|ui| {
+            ui.set_max_width(left_w);
+            ui.set_min_width(left_w);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            left(ui);
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
+    });
 }
 
 fn wizard_card(ui: &mut egui::Ui, pal: &Palette, body: impl FnOnce(&mut egui::Ui)) {
@@ -706,46 +753,149 @@ fn draw_check_dot(ui: &mut egui::Ui, bg: Color32, fg: Color32) {
     );
 }
 
-fn choice_tile(
-    ui: &mut egui::Ui,
-    pal: &Palette,
+/// Side-by-side columns. egui's own version stretches the words of every wrapped line to fill the width.
+fn text_columns<R>(ui: &mut egui::Ui, n: usize, body: impl FnOnce(&mut [egui::Ui]) -> R) -> R {
+    ui.columns(n, |cols| {
+        let left = egui::Layout::top_down(egui::Align::LEFT);
+        let mut inner: Vec<egui::Ui> = cols
+            .iter_mut()
+            .map(|c| c.new_child(egui::UiBuilder::new().layout(left)))
+            .collect();
+        let out = body(&mut inner);
+        for (col, ui) in cols.iter_mut().zip(&inner) {
+            col.advance_cursor_after_rect(ui.min_rect());
+        }
+        out
+    })
+}
+
+struct Tile<'a> {
     selected: bool,
-    badge: &str,
-    title: &str,
-    subtitle: &str,
-) -> bool {
-    let fill = if selected { pal.accent_bg } else { pal.bg_well };
-    let stroke = if selected {
+    badge: &'a str,
+    title: &'a str,
+    subtitle: &'a str,
+}
+
+/// A row of choices, all the same height. On a phone they stack, full width. Returns the one clicked.
+fn choice_tiles(ui: &mut egui::Ui, pal: &Palette, tiles: &[Tile<'_>]) -> Option<usize> {
+    let mut clicked = None;
+    if ui.available_width() < 540.0 {
+        for (i, t) in tiles.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(-1.0);
+            }
+            if choice_tile(ui, pal, t, true, 0.0) {
+                clicked = Some(i);
+            }
+        }
+        return clicked;
+    }
+    text_columns(ui, tiles.len(), |cols| {
+        let text_w = (cols[0].available_width() - 32.0).max(110.0);
+        let text_h = tiles
+            .iter()
+            .map(|t| {
+                cols[0].fonts(|f| {
+                    let title = FontId::new(15.0, semibold_family());
+                    let sub = FontId::new(12.2, FontFamily::Proportional);
+                    f.layout(t.title.into(), title, Color32::WHITE, text_w)
+                        .size()
+                        .y
+                        + f.layout(t.subtitle.into(), sub, Color32::WHITE, text_w)
+                            .size()
+                            .y
+                })
+            })
+            .fold(0.0, f32::max);
+        for (i, t) in tiles.iter().enumerate() {
+            if choice_tile(&mut cols[i], pal, t, false, text_h) {
+                clicked = Some(i);
+            }
+        }
+    });
+    clicked
+}
+
+fn choice_tile(ui: &mut egui::Ui, pal: &Palette, t: &Tile<'_>, phone: bool, text_h: f32) -> bool {
+    let fill = if t.selected {
+        pal.accent_bg
+    } else {
+        pal.bg_well
+    };
+    let stroke = if t.selected {
         Stroke::new(2.0_f32, pal.accent)
     } else {
         Stroke::new(1.0_f32, pal.border_subtle)
     };
     let outer_w = ui.available_width();
+    let text = |ui: &mut egui::Ui| {
+        ui.add(egui::Label::new(semi(t.title, 15.0, pal.text_primary)).wrap());
+        ui.add(egui::Label::new(body_txt(t.subtitle, 12.2, pal.text_secondary)).wrap());
+    };
     egui::Frame::new()
         .fill(fill)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::symmetric(14, 11))
         .show(ui, |ui| {
-            let inner_w = (outer_w - 32.0).max(110.0);
-            ui.set_min_width(inner_w);
-            ui.set_max_width(inner_w);
+            ui.set_width((outer_w - 32.0).max(110.0));
+            if phone {
+                ui.horizontal(|ui| {
+                    if t.selected {
+                        draw_check_dot(ui, pal.accent, pal.accent_fg);
+                    } else {
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(15.0, 15.0), egui::Sense::hover());
+                        let ring = Stroke::new(1.5_f32, pal.text_dim);
+                        ui.painter().circle_stroke(rect.center(), 6.75, ring);
+                    }
+                    ui.add_space(3.0);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        text(ui);
+                    });
+                });
+                return;
+            }
             ui.horizontal(|ui| {
-                if selected {
+                if t.selected {
                     draw_check_dot(ui, pal.accent, pal.accent_fg);
                     pill(ui, "SELECTED", pal.accent, pal.bg_card);
                 } else {
-                    pill(ui, badge, pal.text_dim, pal.bg_card);
+                    pill(ui, t.badge, pal.text_dim, pal.bg_card);
                 }
             });
-            ui.add_space(7.0);
-            ui.label(semi(title, 15.0, pal.text_primary));
-            ui.add_space(3.0);
-            ui.add(egui::Label::new(body_txt(subtitle, 12.2, pal.text_secondary)).wrap());
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.set_min_height(text_h + 6.0);
+                text(ui);
+            });
         })
         .response
         .interact(egui::Sense::click())
         .clicked()
+}
+
+fn info_card(
+    ui: &mut egui::Ui,
+    pal: &Palette,
+    badge: (&str, Color32, Color32),
+    title: &str,
+    text: &str,
+) {
+    egui::Frame::new()
+        .fill(pal.bg_well)
+        .stroke(Stroke::new(1.0_f32, pal.border_subtle))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            pill(ui, badge.0, badge.1, badge.2);
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(semi(title, 14.5, pal.text_primary)).wrap());
+            ui.add(egui::Label::new(body_txt(text, 12.5, pal.text_secondary)).wrap());
+        });
 }
 
 /// Amounts that go with the ticked questions. Hidden boxes never keep money in the return.
@@ -920,18 +1070,13 @@ fn dollar_row(
             draw_input(ui);
         });
     } else {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(med_txt(label, 14.5, pal.text_primary));
-                if !hint.is_empty() {
-                    ui.label(body_txt(hint, 12.2, pal.text_dim));
-                }
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                draw_input(ui);
-            });
-        });
+        let text = |ui: &mut egui::Ui| {
+            ui.label(med_txt(label, 14.5, pal.text_primary));
+            if !hint.is_empty() {
+                ui.label(body_txt(hint, 12.2, pal.text_dim));
+            }
+        };
+        split_row(ui, 148.0, text, draw_input);
     }
     ui.add_space(7.0);
 }
@@ -944,12 +1089,18 @@ fn draw_cap_bar(ui: &mut egui::Ui, pal: &Palette, title: &str, used: Money, limi
         0.0
     };
     let bar_col = if over { pal.coral } else { pal.emerald };
-    ui.horizontal_wrapped(|ui| {
+    let amounts = format!("{used} / {limit}");
+    if ui.available_width() < 430.0 {
         ui.label(semi(title, 12.5, pal.text_primary));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(mono_txt(format!("{used} / {limit}"), 12.2, bar_col));
+        ui.label(mono_txt(amounts, 12.2, bar_col));
+    } else {
+        let title = |ui: &mut egui::Ui| {
+            ui.label(semi(title, 12.5, pal.text_primary));
+        };
+        split_row(ui, 200.0, title, |ui| {
+            ui.label(mono_txt(amounts, 12.2, bar_col));
         });
-    });
+    }
     let (rect, _) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 8.0), egui::Sense::hover());
     let p = ui.painter();
@@ -1027,15 +1178,15 @@ fn draw_breakdown_bar(
         ui.spacing_mut().item_spacing.x = 16.0;
         for (name, val, color) in &segments {
             let pct = (*val / total) * 100.0;
+            let text = format!("{name} {pct:.1}%");
+            let font = FontId::new(12.2, FontFamily::Proportional);
+            let text_w = ui.fonts(|f| f.layout_no_wrap(text.clone(), font, *color).size().x);
+            next_line_if_needed(ui, text_w + 14.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
                 let (dot, _) = ui.allocate_exact_size(Vec2::new(8.0, 8.0), egui::Sense::hover());
                 ui.painter().circle_filled(dot.center(), 4.0, *color);
-                ui.label(body_txt(
-                    format!("{name} {pct:.1}%"),
-                    12.2,
-                    pal.text_secondary,
-                ));
+                ui.label(body_txt(text, 12.2, pal.text_secondary));
             });
         }
     });
@@ -2431,6 +2582,7 @@ impl TaxCraftApp {
 
     fn render_line_schedule(&mut self, ui: &mut egui::Ui, pal: &Palette, res: &TaxReturnResult) {
         let list_w = ui.available_width();
+        let phone = list_w < 480.0;
         for line in &res.lines {
             let selected = self.selected_line_id.as_deref() == Some(line.id.as_str());
             let resp = egui::Frame::new()
@@ -2449,6 +2601,24 @@ impl TaxCraftApp {
                     let inner_w = (list_w - 26.0).max(200.0);
                     ui.set_min_width(inner_w);
                     ui.set_max_width(inner_w);
+                    if phone {
+                        let color = if selected {
+                            pal.accent
+                        } else {
+                            pal.text_primary
+                        };
+                        ui.horizontal_wrapped(|ui| {
+                            pill(ui, &line.form, pal.accent, pal.accent_bg);
+                            ui.label(mono_txt(&line.line_ref, 11.5, pal.text_dim));
+                        });
+                        let name = |ui: &mut egui::Ui| {
+                            ui.label(body_txt(&line.label, 12.8, pal.text_primary));
+                        };
+                        split_row(ui, 118.0, name, |ui| {
+                            ui.label(mono_txt(line.amount.format(), 13.5, color));
+                        });
+                        return;
+                    }
                     // Right-align amount first so it can NEVER be pushed off the right edge!
                     // A fixed row height stops a row from stretching to fill the page.
                     let row = Vec2::new(inner_w, 22.0);
@@ -2508,20 +2678,13 @@ impl TaxCraftApp {
                     let inner_w = (list_w - 30.0).max(200.0);
                     ui.set_min_width(inner_w);
                     ui.set_max_width(inner_w);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    pill(ui, "SEE THE MATH", pal.accent, pal.accent_bg);
+                    let name = format!("{} {} — {}", line.form, line.line_ref, line.label);
+                    let title = |ui: &mut egui::Ui| {
+                        ui.label(semi(name, 13.0, pal.text_primary));
+                    };
+                    split_row(ui, 124.0, title, |ui| {
                         ui.label(mono_txt(line.amount.format(), 14.5, pal.accent));
-                        ui.add_space(8.0);
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            pill(ui, "SEE THE MATH", pal.accent, pal.accent_bg);
-                            ui.add(
-                                egui::Label::new(semi(
-                                    format!("{} {} — {}", line.form, line.line_ref, line.label),
-                                    13.0,
-                                    pal.text_primary,
-                                ))
-                                .wrap(),
-                            );
-                        });
                     });
                     ui.add_space(6.0);
                     ui.add(
@@ -2548,6 +2711,15 @@ impl eframe::App for TaxCraftApp {
         if self.applied_theme != Some(self.theme) {
             apply_theme_style(ctx, self.theme);
             self.applied_theme = Some(self.theme);
+            // Phones show the page itself behind their bottom bar, so it follows the app's colours.
+            #[cfg(target_arch = "wasm32")]
+            if let Some(page) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.document_element())
+            {
+                let [r, g, b, _] = Palette::for_mode(self.theme).bg_card.to_array();
+                let _ = page.set_attribute("style", &format!("background:rgb({r},{g},{b})"));
+            }
         }
         if !self.zoom_applied {
             #[cfg(not(target_arch = "wasm32"))]
@@ -2970,10 +3142,6 @@ impl eframe::App for TaxCraftApp {
                             }
                         }
                         if intel_report.total_potential_savings.cents > 0 {
-                            if ui.available_size_before_wrap().x < 200.0 {
-                                ui.end_row();
-                            }
-                            ui.add_space(6.0);
                             pill(
                                 ui,
                                 &format!("+{} savings found", intel_report.total_potential_savings),
@@ -3119,13 +3287,17 @@ impl eframe::App for TaxCraftApp {
                     if self.page == ActivePage::Wizard {
                         if let Some(prev) = self.prev_step() {
                             if ui
-                                .add_sized(
-                                    [132.0, 36.0],
+                                .add(
                                     egui::Button::new(semi(
-                                        format!("<- {}", prev.label()),
+                                        if narrow {
+                                            "<- Back".to_string()
+                                        } else {
+                                            format!("<- {}", prev.label())
+                                        },
                                         13.0,
                                         pal.text_primary,
-                                    )),
+                                    ))
+                                    .min_size(Vec2::new(if narrow { 84.0 } else { 132.0 }, 38.0)),
                                 )
                                 .clicked()
                             {
@@ -3160,11 +3332,9 @@ impl eframe::App for TaxCraftApp {
                                 ))
                                 .fill(pal.accent)
                                 .stroke(Stroke::NONE)
-                                .corner_radius(CornerRadius::same(9));
-                                if ui
-                                    .add_sized([if narrow { 185.0 } else { 215.0 }, 38.0], btn)
-                                    .clicked()
-                                {
+                                .corner_radius(CornerRadius::same(9))
+                                .min_size(Vec2::new(if narrow { 185.0 } else { 215.0 }, 38.0));
+                                if ui.add(btn).clicked() {
                                     self.step = next;
                                 }
                             } else {
@@ -3255,7 +3425,7 @@ impl eframe::App for TaxCraftApp {
                                             .show(ui, |ui| {
                                                 ui.set_width(ui.available_width());
                                                 if wide_table {
-                                                    ui.columns(3, |cols| {
+                                                    text_columns(ui, 3, |cols| {
                                                         cols[0].add(egui::Label::new(semi(*topic, 12.8, pal.text_primary)).wrap());
                                                         cols[1].add(egui::Label::new(semi(*ours, 12.5, pal.emerald)).wrap());
                                                         cols[2].add(egui::Label::new(body_txt(*theirs, 12.2, pal.coral)).wrap());
@@ -3273,79 +3443,45 @@ impl eframe::App for TaxCraftApp {
                                 wizard_card(ui, &pal, |ui| {
                                     ui.label(h2("Built-In Security", &pal));
                                     ui.add_space(10.0);
-                                    ui.columns(2, |cols| {
-                                        egui::Frame::new()
-                                            .fill(pal.bg_well)
-                                            .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-                                            .corner_radius(CornerRadius::same(10))
-                                            .inner_margin(Margin::same(14))
-                                            .show(&mut cols[0], |ui| {
-                                                pill(ui, "MEMORY SAFETY", pal.sky_blue, pal.sky_blue_bg);
-                                                ui.add_space(6.0);
-                                                ui.label(semi("Pure Rust + #![forbid(unsafe_code)]", 14.5, pal.text_primary));
-                                                ui.add(egui::Label::new(body_txt(
-                                                    "Every crate in the workspace forbids unsafe memory code at compile time, eliminating buffer overflows and memory corruption bugs.",
-                                                    12.5,
-                                                    pal.text_secondary,
-                                                )).wrap());
+                                    let cards = [
+                                        (
+                                            ("MEMORY SAFETY", pal.sky_blue, pal.sky_blue_bg),
+                                            "Pure Rust + #![forbid(unsafe_code)]",
+                                            "Every crate in the workspace forbids unsafe memory code at compile time, eliminating buffer overflows and memory corruption bugs.",
+                                        ),
+                                        (
+                                            ("ZERO-FLOAT MATH", pal.accent, pal.accent_bg),
+                                            "Deterministic Fixed-Point Cents",
+                                            "All currency arithmetic uses integer minor units (i64 cents) with clickable formula provenance and IRS/CRA citations—never LLM math.",
+                                        ),
+                                        (
+                                            (if IS_WEB { "ZERO-UPLOAD SANDBOX" } else { "HARDENED INTAKE" }, pal.emerald, pal.emerald_bg),
+                                            if IS_WEB { "CSP-Locked WASM & Encrypted Vaults" } else { "Reads Slips Offline & Saves Locally" },
+                                            if IS_WEB {
+                                                "Enforces Content-Security-Policy (connect-src 'self') so your browser cannot transmit tax data to third parties, and seals saved returns with Argon2id + AES-256-GCM before download."
+                                            } else {
+                                                "Document intake enforces a 25 MiB cap, rejects symlinks, wipes OCR temp files immediately, and on Mac and Linux makes saved returns readable only by you."
+                                            },
+                                        ),
+                                        (
+                                            ("BRAND PROTECTION", pal.sky_blue, pal.sky_blue_bg),
+                                            "Only trust taxcraft.app",
+                                            "Use TaxCraft only at taxcraft.app. Get help at github.com/islandmed/taxcraft-support, and never post tax documents or ID numbers there.",
+                                        ),
+                                    ];
+                                    if ui.available_width() >= 540.0 {
+                                        for pair in cards.chunks(2) {
+                                            text_columns(ui, 2, |cols| {
+                                                for (ui, (badge, title, text)) in cols.iter_mut().zip(pair) {
+                                                    info_card(ui, &pal, *badge, title, text);
+                                                }
                                             });
-                                        egui::Frame::new()
-                                            .fill(pal.bg_well)
-                                            .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-                                            .corner_radius(CornerRadius::same(10))
-                                            .inner_margin(Margin::same(14))
-                                            .show(&mut cols[1], |ui| {
-                                                pill(ui, "ZERO-FLOAT MATH", pal.accent, pal.accent_bg);
-                                                ui.add_space(6.0);
-                                                ui.label(semi("Deterministic Fixed-Point Cents", 14.5, pal.text_primary));
-                                                ui.add(egui::Label::new(body_txt(
-                                                    "All currency arithmetic uses integer minor units (i64 cents) with clickable formula provenance and IRS/CRA citations—never LLM math.",
-                                                    12.5,
-                                                    pal.text_secondary,
-                                                )).wrap());
-                                            });
-                                    });
-                                    ui.add_space(8.0);
-                                    ui.columns(2, |cols| {
-                                        egui::Frame::new()
-                                            .fill(pal.bg_well)
-                                            .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-                                            .corner_radius(CornerRadius::same(10))
-                                            .inner_margin(Margin::same(14))
-                                            .show(&mut cols[0], |ui| {
-                                                pill(ui, if IS_WEB { "ZERO-UPLOAD SANDBOX" } else { "HARDENED INTAKE" }, pal.emerald, pal.emerald_bg);
-                                                ui.add_space(6.0);
-                                                ui.label(semi(
-                                                    if IS_WEB { "CSP-Locked WASM & Encrypted Vaults" } else { "Reads Slips Offline & Saves Locally" },
-                                                    14.5,
-                                                    pal.text_primary,
-                                                ));
-                                                ui.add(egui::Label::new(body_txt(
-                                                    if IS_WEB {
-                                                        "Enforces Content-Security-Policy (connect-src 'self') so your browser cannot transmit tax data to third parties, and seals saved returns with Argon2id + AES-256-GCM before download."
-                                                    } else {
-                                                        "Document intake enforces a 25 MiB cap, rejects symlinks, wipes OCR temp files immediately, and on Mac and Linux makes saved returns readable only by you."
-                                                    },
-                                                    12.5,
-                                                    pal.text_secondary,
-                                                )).wrap());
-                                            });
-                                        egui::Frame::new()
-                                            .fill(pal.bg_well)
-                                            .stroke(Stroke::new(1.0_f32, pal.border_subtle))
-                                            .corner_radius(CornerRadius::same(10))
-                                            .inner_margin(Margin::same(14))
-                                            .show(&mut cols[1], |ui| {
-                                                pill(ui, "BRAND PROTECTION", pal.sky_blue, pal.sky_blue_bg);
-                                                ui.add_space(6.0);
-                                                ui.label(semi("Only trust taxcraft.app", 14.5, pal.text_primary));
-                                                ui.add(egui::Label::new(body_txt(
-                                                    "Use TaxCraft only at taxcraft.app. Get help at github.com/islandmed/taxcraft-support, and never post tax documents or ID numbers there.",
-                                                    12.5,
-                                                    pal.text_secondary,
-                                                )).wrap());
-                                            });
-                                    });
+                                        }
+                                    } else {
+                                        for (badge, title, text) in cards {
+                                            info_card(ui, &pal, badge, title, text);
+                                        }
+                                    }
                                 });
                             });
                         });
@@ -3424,74 +3560,44 @@ impl eframe::App for TaxCraftApp {
                                     padded_card(ui, &pal, 14, 8.0, |ui| {
                                         ui.label(h2("1. Who are you filing for?", &pal));
                                         ui.add_space(6.0);
-                                        if ui.available_width() >= 540.0 {
-                                            ui.columns(3, |cols| {
-                                                if choice_tile(&mut cols[0], &pal, self.scope == FilingScope::Personal, "1040 / T1", "Personal", "Jobs, families, self-employed") {
-                                                    self.scope = FilingScope::Personal;
-                                                }
-                                                if choice_tile(&mut cols[1], &pal, self.scope == FilingScope::Business, "1120 / T2", "Business (Corp)", "US or Canadian corporation") {
-                                                    self.scope = FilingScope::Business;
-                                                }
-                                                if choice_tile(&mut cols[2], &pal, self.scope == FilingScope::PersonalAndBusiness, "OWNER + CORP", "Both", "Your corporation and you") {
-                                                    self.scope = FilingScope::PersonalAndBusiness;
-                                                }
-                                            });
-                                        } else {
-                                            if choice_tile(ui, &pal, self.scope == FilingScope::Personal, "1040 / T1", "Personal", "Jobs, families, self-employed") {
-                                                self.scope = FilingScope::Personal;
-                                            }
-                                            ui.add_space(6.0);
-                                            if choice_tile(ui, &pal, self.scope == FilingScope::Business, "1120 / T2", "Business (Corp)", "US or Canadian corporation") {
-                                                self.scope = FilingScope::Business;
-                                            }
-                                            ui.add_space(6.0);
-                                            if choice_tile(ui, &pal, self.scope == FilingScope::PersonalAndBusiness, "OWNER + CORP", "Both", "Your corporation and you") {
-                                                self.scope = FilingScope::PersonalAndBusiness;
-                                            }
+                                        let tile = |scope, badge, title, subtitle| Tile { selected: self.scope == scope, badge, title, subtitle };
+                                        let picked = choice_tiles(ui, &pal, &[
+                                            tile(FilingScope::Personal, "1040 / T1", "Personal", "Jobs, families, self-employed"),
+                                            tile(FilingScope::Business, "1120 / T2", "Business (Corp)", "US or Canadian corporation"),
+                                            tile(FilingScope::PersonalAndBusiness, "OWNER + CORP", "Both", "Your corporation and you"),
+                                        ]);
+                                        if let Some(i) = picked {
+                                            self.scope = [FilingScope::Personal, FilingScope::Business, FilingScope::PersonalAndBusiness][i];
                                         }
                                     });
 
                                     padded_card(ui, &pal, 14, 8.0, |ui| {
                                         ui.label(h2("2. Where are you filing?", &pal));
                                         ui.add_space(6.0);
-                                        if ui.available_width() >= 540.0 {
-                                            ui.columns(3, |cols| {
-                                                if choice_tile(&mut cols[0], &pal, self.country == CountryMode::Us2026, "IRS + ALL 50 + DC", "United States", "Federal, 50 states and DC") {
-                                                    self.country = CountryMode::Us2026;
-                                                    if self.biz.entity == BusinessEntityType::CaCorpT2 {
-                                                        self.biz.entity = BusinessEntityType::UsCCorp1120;
-                                                    }
-                                                    self.selected_line_id = Some("1040.line_16".into());
-                                                }
-                                                if choice_tile(&mut cols[1], &pal, self.country == CountryMode::Ca2026, "CRA + ALL 13", "Canada", "Federal, provinces, territories") {
-                                                    self.country = CountryMode::Ca2026;
-                                                    self.biz.entity = BusinessEntityType::CaCorpT2;
-                                                    self.selected_line_id = Some("t1.line_42000".into());
-                                                }
-                                                if choice_tile(&mut cols[2], &pal, self.country == CountryMode::CrossBorder, "DUAL FILING", "US <-> Canada", "Income in both countries") {
-                                                    self.country = CountryMode::CrossBorder;
-                                                    self.selected_line_id = Some("t1.line_43500".into());
-                                                }
-                                            });
-                                        } else {
-                                            if choice_tile(ui, &pal, self.country == CountryMode::Us2026, "IRS + ALL 50 + DC", "United States", "Federal, 50 states and DC") {
+                                        let tile = |country, badge, title, subtitle| Tile { selected: self.country == country, badge, title, subtitle };
+                                        let picked = choice_tiles(ui, &pal, &[
+                                            tile(CountryMode::Us2026, "IRS + ALL 50 + DC", "United States", "Federal, 50 states and DC"),
+                                            tile(CountryMode::Ca2026, "CRA + ALL 13", "Canada", "Federal, provinces, territories"),
+                                            tile(CountryMode::CrossBorder, "DUAL FILING", "US <-> Canada", "Income in both countries"),
+                                        ]);
+                                        match picked {
+                                            Some(0) => {
                                                 self.country = CountryMode::Us2026;
                                                 if self.biz.entity == BusinessEntityType::CaCorpT2 {
                                                     self.biz.entity = BusinessEntityType::UsCCorp1120;
                                                 }
                                                 self.selected_line_id = Some("1040.line_16".into());
                                             }
-                                            ui.add_space(6.0);
-                                            if choice_tile(ui, &pal, self.country == CountryMode::Ca2026, "CRA + ALL 13", "Canada", "Federal, provinces, territories") {
+                                            Some(1) => {
                                                 self.country = CountryMode::Ca2026;
                                                 self.biz.entity = BusinessEntityType::CaCorpT2;
                                                 self.selected_line_id = Some("t1.line_42000".into());
                                             }
-                                            ui.add_space(6.0);
-                                            if choice_tile(ui, &pal, self.country == CountryMode::CrossBorder, "DUAL FILING", "US <-> Canada", "Income in both countries") {
+                                            Some(_) => {
                                                 self.country = CountryMode::CrossBorder;
                                                 self.selected_line_id = Some("t1.line_43500".into());
                                             }
+                                            None => {}
                                         }
                                     });
                                 }
@@ -3576,14 +3682,14 @@ impl eframe::App for TaxCraftApp {
                                                         });
                                                 }
                                             } else {
-                                                ui.columns(2, |cols| {
-                                                    if choice_tile(&mut cols[0], &pal, self.biz.entity == BusinessEntityType::UsCCorp1120, "FORM 1120", "US C-Corporation", "21% flat federal corporate rate") {
-                                                        self.biz.entity = BusinessEntityType::UsCCorp1120;
-                                                    }
-                                                    if choice_tile(&mut cols[1], &pal, self.biz.entity == BusinessEntityType::UsSCorp1120S, "FORM 1120-S", "US S-Corporation", "Pass-through K-1; saves SE tax above salary") {
-                                                        self.biz.entity = BusinessEntityType::UsSCorp1120S;
-                                                    }
-                                                });
+                                                let tile = |entity, badge, title, subtitle| Tile { selected: self.biz.entity == entity, badge, title, subtitle };
+                                                let picked = choice_tiles(ui, &pal, &[
+                                                    tile(BusinessEntityType::UsCCorp1120, "FORM 1120", "US C-Corporation", "21% flat federal corporate rate"),
+                                                    tile(BusinessEntityType::UsSCorp1120S, "FORM 1120-S", "US S-Corporation", "Pass-through K-1; saves SE tax above salary"),
+                                                ]);
+                                                if let Some(i) = picked {
+                                                    self.biz.entity = [BusinessEntityType::UsCCorp1120, BusinessEntityType::UsSCorp1120S][i];
+                                                }
                                             }
                                         });
                                     } else {
@@ -3847,38 +3953,41 @@ impl eframe::App for TaxCraftApp {
                                                 ui.label(body_txt("Nothing is pre-checked. Click only what applies—each tile adds one focused step.", 12.5, pal.text_dim));
                                                 ui.add_space(10.0);
 
-                                                ui.columns(2, |cols| {
-                                                    let job_sub = if self.country == CountryMode::Us2026 { "W-2 wages & tax withheld" } else { "T4 employment income & tax deducted" };
-                                                    if choice_tile(&mut cols[0], &pal, self.life.has_job, "CLICK TO ADD", "Job or Salary", job_sub) {
-                                                        self.life.has_job = !self.life.has_job;
+                                                let us = self.country == CountryMode::Us2026;
+                                                let tile = |selected, title, us_sub, ca_sub| Tile { selected, badge: "CLICK TO ADD", title, subtitle: if us { us_sub } else { ca_sub } };
+                                                let rows = [
+                                                    [
+                                                        tile(self.life.has_job, "Job or Salary", "W-2 wages & tax withheld", "T4 employment income & tax deducted"),
+                                                        tile(self.life.has_family, "Kids & Childcare", "Child Tax Credit ($2,200/child) & Childcare", "Childcare deduction (Form T778)"),
+                                                    ],
+                                                    [
+                                                        tile(self.life.has_personal_credits, "Personal Credits & Deductions", "Charity, Medical, Student Loans, Mortgage & SALT", "Charity (up to 29%), Medical, Tuition & Student Loans"),
+                                                        tile(self.life.has_investments, "Stocks, Dividends & Crypto", "1099-B wash-sale scanner, dividends & crypto", "T5008 ACB superficial-loss scanner, T5 & crypto"),
+                                                    ],
+                                                    [
+                                                        tile(self.life.has_retirement, "Retirement Savings", "Traditional IRA or 401(k) contributions", "RRSP or FHSA deductions"),
+                                                        Tile { badge: "OPTIONAL", ..tile(self.life.has_self_employed, "Unincorporated Side Business", "Optional: unincorporated 1099 / Schedule C only", "Optional: unincorporated T2125 freelance only") },
+                                                    ],
+                                                ];
+                                                let mut picked = None;
+                                                for (r, row) in rows.iter().enumerate() {
+                                                    if let Some(i) = choice_tiles(ui, &pal, row) {
+                                                        picked = Some(r * 2 + i);
                                                     }
-                                                    let fam_sub = if self.country == CountryMode::Us2026 { "Child Tax Credit ($2,200/child) & Childcare" } else { "Childcare deduction (Form T778)" };
-                                                    if choice_tile(&mut cols[1], &pal, self.life.has_family, "CLICK TO ADD", "Kids & Childcare", fam_sub) {
-                                                        self.life.has_family = !self.life.has_family;
-                                                    }
-                                                });
-                                                ui.add_space(8.0);
-                                                ui.columns(2, |cols| {
-                                                    let cred_sub = if self.country == CountryMode::Us2026 { "Charity, Medical, Student Loans, Mortgage & SALT" } else { "Charity (up to 29%), Medical, Tuition & Student Loans" };
-                                                    if choice_tile(&mut cols[0], &pal, self.life.has_personal_credits, "CLICK TO ADD", "Personal Credits & Deductions", cred_sub) {
-                                                        self.life.has_personal_credits = !self.life.has_personal_credits;
-                                                    }
-                                                    let inv_sub = if self.country == CountryMode::Us2026 { "1099-B wash-sale scanner, dividends & crypto" } else { "T5008 ACB superficial-loss scanner, T5 & crypto" };
-                                                    if choice_tile(&mut cols[1], &pal, self.life.has_investments, "CLICK TO ADD", "Stocks, Dividends & Crypto", inv_sub) {
-                                                        self.life.has_investments = !self.life.has_investments;
-                                                    }
-                                                });
-                                                ui.add_space(8.0);
-                                                ui.columns(2, |cols| {
-                                                    let ret_sub = if self.country == CountryMode::Us2026 { "Traditional IRA or 401(k) contributions" } else { "RRSP or FHSA deductions" };
-                                                    if choice_tile(&mut cols[0], &pal, self.life.has_retirement, "CLICK TO ADD", "Retirement Savings", ret_sub) {
-                                                        self.life.has_retirement = !self.life.has_retirement;
-                                                    }
-                                                    let se_sub = if self.country == CountryMode::Us2026 { "Optional: unincorporated 1099 / Schedule C only" } else { "Optional: unincorporated T2125 freelance only" };
-                                                    if choice_tile(&mut cols[1], &pal, self.life.has_self_employed, "OPTIONAL", "Unincorporated Side Business", se_sub) {
-                                                        self.life.has_self_employed = !self.life.has_self_employed;
-                                                    }
-                                                });
+                                                }
+                                                let life = &mut self.life;
+                                                if let Some(i) = picked {
+                                                    let on = [
+                                                        &mut life.has_job,
+                                                        &mut life.has_family,
+                                                        &mut life.has_personal_credits,
+                                                        &mut life.has_investments,
+                                                        &mut life.has_retirement,
+                                                        &mut life.has_self_employed,
+                                                    ];
+                                                    let on = on.into_iter().nth(i).expect("six tiles");
+                                                    *on = !*on;
+                                                }
                                             });
                                             self.render_quick_questions(ui, &pal);
                                         }
@@ -4136,7 +4245,7 @@ impl eframe::App for TaxCraftApp {
                                         dollar_row(ui, &pal, "Corporate Tax Instalments Paid", "", &mut self.biz.corporate_tax_instalments_cents, sym);
 
                                         ui.separator();
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             pill(ui, &biz_res.jurisdiction, pal.sky_blue, pal.sky_blue_bg);
                                             ui.label(semi(
                                                 format!("Corp Taxable: {}  •  Corp Tax: {}", biz_res.taxable_income, biz_res.total_tax),
@@ -4195,20 +4304,18 @@ impl eframe::App for TaxCraftApp {
                                     ui.add_space(12.0);
                                     wizard_card(ui, &pal, |ui| {
                                         if self.country == CountryMode::Us2026 {
-                                            ui.horizontal(|ui| {
-                                                ui.vertical(|ui| {
-                                                    ui.label(semi("Qualifying Children (under age 17)", 14.0, pal.text_primary));
-                                                    ui.label(body_txt("Up to $2,200 Child Tax Credit per child (Schedule 8812)", 12.0, pal.text_dim));
-                                                });
-                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                    if ui.button("+").clicked() && self.us.qualifying_children < 12 {
-                                                        self.us.qualifying_children += 1;
-                                                    }
-                                                    ui.label(mono_txt(format!(" {} ", self.us.qualifying_children), 16.0, pal.accent));
-                                                    if ui.button("-").clicked() && self.us.qualifying_children > 0 {
-                                                        self.us.qualifying_children -= 1;
-                                                    }
-                                                });
+                                            let text = |ui: &mut egui::Ui| {
+                                                ui.label(semi("Qualifying Children (under age 17)", 14.0, pal.text_primary));
+                                                ui.label(body_txt("Up to $2,200 Child Tax Credit per child (Schedule 8812)", 12.0, pal.text_dim));
+                                            };
+                                            split_row(ui, 112.0, text, |ui| {
+                                                if ui.button("+").clicked() && self.us.qualifying_children < 12 {
+                                                    self.us.qualifying_children += 1;
+                                                }
+                                                ui.label(mono_txt(format!(" {} ", self.us.qualifying_children), 16.0, pal.accent));
+                                                if ui.button("-").clicked() && self.us.qualifying_children > 0 {
+                                                    self.us.qualifying_children -= 1;
+                                                }
                                             });
                                             ui.add_space(10.0);
                                             dollar_row(ui, &pal, "Child & Dependent Care Expenses Paid", "For children under 13, so you could work. If married, you both need to have worked", &mut self.us.childcare_expenses_cents, "$");
@@ -4307,15 +4414,17 @@ impl eframe::App for TaxCraftApp {
                                                     .inner_margin(Margin::symmetric(10, 6))
                                                     .show(ui, |ui| {
                                                         ui.set_width(ui.available_width());
-                                                        ui.horizontal(|ui| {
-                                                            ui.label(mono_txt(&d.symbol, 13.0, pal.text_primary));
-                                                            ui.label(body_txt(format!("{} -> {}", d.acquired_date, d.sold_date), 11.8, pal.text_dim));
-                                                            if d.wash_or_superficial {
-                                                                pill(ui, "DISALLOWED LOSS", pal.coral, pal.coral_bg);
-                                                            }
-                                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                                ui.label(mono_txt(d.net_gain_loss.format(), 13.0, pal.text_primary));
+                                                        let trade = |ui: &mut egui::Ui| {
+                                                            ui.horizontal_wrapped(|ui| {
+                                                                ui.label(mono_txt(&d.symbol, 13.0, pal.text_primary));
+                                                                ui.label(body_txt(format!("{} -> {}", d.acquired_date, d.sold_date), 11.8, pal.text_dim));
+                                                                if d.wash_or_superficial {
+                                                                    pill(ui, "DISALLOWED LOSS", pal.coral, pal.coral_bg);
+                                                                }
                                                             });
+                                                        };
+                                                        split_row(ui, 112.0, trade, |ui| {
+                                                            ui.label(mono_txt(d.net_gain_loss.format(), 13.0, pal.text_primary));
                                                         });
                                                         ui.label(body_txt(&d.note, 11.8, pal.text_secondary));
                                                     });
@@ -4642,13 +4751,11 @@ impl eframe::App for TaxCraftApp {
                                     ui.label(body_txt("Unincorporated freelance / side-business revenue & legitimate write-offs (Schedule C / Form T2125).", 14.0, pal.text_secondary));
                                     ui.add_space(12.0);
                                     wizard_card(ui, &pal, |ui| {
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             ui.label(h2("Business Revenue & Write-Offs", &pal));
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                if ui.button("Load Sample Creator CSV").clicked() {
-                                                    self.load_sample_creator_csv();
-                                                }
-                                            });
+                                            if ui.button("Load Sample Creator CSV").clicked() {
+                                                self.load_sample_creator_csv();
+                                            }
                                         });
                                         ui.add_space(8.0);
                                         match self.country {
@@ -4697,7 +4804,7 @@ impl eframe::App for TaxCraftApp {
                                             .inner_margin(Margin::same(16))
                                             .show(ui, |ui| {
                                                 ui.set_width(ui.available_width());
-                                                ui.horizontal(|ui| {
+                                                ui.horizontal_wrapped(|ui| {
                                                     pill(ui, "REFUND MAXIMIZER", pal.emerald, pal.bg_card);
                                                     ui.label(semi(
                                                         format!(
@@ -4731,26 +4838,25 @@ impl eframe::App for TaxCraftApp {
                                                     .inner_margin(Margin::same(14))
                                                     .show(ui, |ui| {
                                                         ui.set_width(ui.available_width());
-                                                        ui.horizontal(|ui| {
+                                                        ui.horizontal_wrapped(|ui| {
                                                             pill(ui, &rec.tag, pal.accent, pal.accent_bg);
                                                             if rec.estimated_savings.cents > 0 {
                                                                 pill(ui, &format!("Saves {}", rec.estimated_savings), pal.emerald, pal.emerald_bg);
-                                                            }
-                                                            if let Some(act_lbl) = &rec.action_label {
-                                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                                    let b = egui::Button::new(semi(act_lbl, 12.2, pal.emerald_fg))
-                                                                        .fill(pal.emerald)
-                                                                        .stroke(Stroke::NONE);
-                                                                    if ui.add(b).clicked() {
-                                                                        pending_action = Some(rec.action.clone());
-                                                                    }
-                                                                });
                                                             }
                                                         });
                                                         ui.add_space(6.0);
                                                         ui.label(semi(&rec.title, 14.5, pal.text_primary));
                                                         ui.add_space(2.0);
                                                         ui.add(egui::Label::new(body_txt(&rec.explanation, 12.8, pal.text_secondary)).wrap());
+                                                        if let Some(act_lbl) = &rec.action_label {
+                                                            ui.add_space(4.0);
+                                                            let b = egui::Button::new(semi(act_lbl, 12.8, pal.emerald_fg))
+                                                                .fill(pal.emerald)
+                                                                .stroke(Stroke::NONE);
+                                                            if ui.add(b).clicked() {
+                                                                pending_action = Some(rec.action.clone());
+                                                            }
+                                                        }
                                                     });
                                                 ui.add_space(8.0);
                                             }
@@ -4782,11 +4888,11 @@ impl eframe::App for TaxCraftApp {
                                             // 1. Extra Retirement Contribution & 5-Year RRSP vs TFSA / Trad vs Roth
                                             ui.horizontal_wrapped(|ui| {
                                                 ui.label(semi(if is_ca { "Test extra RRSP / FHSA:" } else { "Test extra Trad 401(k) / IRA:" }, 13.0, pal.text_primary));
-                                                ui.add(egui::Slider::new(&mut self.sim_extra_ret_dollars, 0.0..=35_000.0).step_by(500.0).prefix(sym));
+                                                fitted_slider(ui, egui::Slider::new(&mut self.sim_extra_ret_dollars, 0.0..=35_000.0).step_by(500.0).prefix(sym));
                                             });
                                             ui.horizontal_wrapped(|ui| {
                                                 ui.label(body_txt("Expected retirement marginal tax rate:", 12.2, pal.text_secondary));
-                                                ui.add(egui::Slider::new(&mut self.sim_retire_rate_pct, 10.0..=50.0).step_by(1.0).suffix("%"));
+                                                fitted_slider(ui, egui::Slider::new(&mut self.sim_retire_rate_pct, 10.0..=50.0).step_by(1.0).suffix("%"));
                                             });
 
                                             let extra_ret_c = (self.sim_extra_ret_dollars * 100.0).round() as i64;
@@ -4849,7 +4955,7 @@ impl eframe::App for TaxCraftApp {
                                             // 2. Capital Gains Timing Simulator
                                             ui.horizontal_wrapped(|ui| {
                                                 ui.label(semi("Simulate realizing extra capital gains this year:", 13.0, pal.text_primary));
-                                                ui.add(egui::Slider::new(&mut self.sim_extra_cap_gain_dollars, 0.0..=50_000.0).step_by(1_000.0).prefix(sym));
+                                                fitted_slider(ui, egui::Slider::new(&mut self.sim_extra_cap_gain_dollars, 0.0..=50_000.0).step_by(1_000.0).prefix(sym));
                                             });
                                             if extra_cg_c > 0 {
                                                 let eff_cg_pct = (cg_extra_tax.cents as f64 / extra_cg_c as f64) * 100.0;
@@ -4866,7 +4972,7 @@ impl eframe::App for TaxCraftApp {
                                                 ui.add_space(6.0);
                                                 ui.horizontal_wrapped(|ui| {
                                                     ui.label(semi("Canada Pension Splitting (split up to 50% with lower-bracket spouse):", 13.0, pal.text_primary));
-                                                    ui.add(egui::Slider::new(&mut self.sim_pension_split_dollars, 0.0..=40_000.0).step_by(1_000.0).prefix("CA$"));
+                                                    fitted_slider(ui, egui::Slider::new(&mut self.sim_pension_split_dollars, 0.0..=40_000.0).step_by(1_000.0).prefix("CA$"));
                                                 });
                                                 if self.sim_pension_split_dollars > 0.0 {
                                                     let split_c = (self.sim_pension_split_dollars * 100.0).round() as i64;
@@ -4982,7 +5088,7 @@ impl eframe::App for TaxCraftApp {
                                         let mut do_bundle = false;
                                         let mut do_save = false;
                                         if ui.available_width() >= 560.0 {
-                                            ui.columns(3, |cols| {
+                                            text_columns(ui, 3, |cols| {
                                                 export_pdf_card(&mut cols[0], &mut do_pdf);
                                                 export_bundle_card(&mut cols[1], &mut do_bundle);
                                                 save_card(&mut cols[2], &mut do_save);

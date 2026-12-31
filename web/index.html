@@ -22,8 +22,10 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #F4F6FA;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    html {
+      background: #161922;
     }
     body {
       display: flex;
@@ -91,6 +93,18 @@
   </div>
   <canvas id="taxcraft_canvas"></canvas>
   </div>
+  <script>
+    // The app's drawing code asks for low-precision numbers. Some phones (Pixel 10) really use them,
+    // which cuts and shifts the letters. Ask for full precision wherever the phone has it.
+    for (const kind of [self.WebGLRenderingContext, self.WebGL2RenderingContext]) {
+      if (!kind) continue;
+      const send = kind.prototype.shaderSource;
+      kind.prototype.shaderSource = function (shader, code) {
+        const full = this.getShaderPrecisionFormat(this.FRAGMENT_SHADER, this.HIGH_FLOAT);
+        send.call(this, shader, full && full.precision > 0 ? code.replace(/precision mediump float/g, 'precision highp float') : code);
+      };
+    }
+  </script>
   <script type="module">
     // Right after an update, a cache can briefly return the wrong file. Try again with an address no cache has seen.
     const start = async (fresh) => {
